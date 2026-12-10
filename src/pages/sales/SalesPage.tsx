@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Printer } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { Ban, Printer, Search, Undo2 } from 'lucide-react'
 import type { PaymentsInput } from '@shared/schemas'
 import type { SaleDto, SaleSummaryDto } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
@@ -7,11 +7,12 @@ import { useSession } from '@/app/session'
 import { TicketPreview } from '@/components/TicketPreview'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Alert, Badge, Card, EmptyRow, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
+import { Alert, Badge, Card, EmptyRow, Input, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, call, errorMessage } from '@/lib/api'
 import { useLoad } from '@/lib/hooks'
 import { formatDateTime, money, qty } from '@/lib/utils'
 import { PaymentDialog } from '@/pages/pos/PaymentDialog'
+import { CancelSaleDialog, RefundDialog } from './RefundDialogs'
 
 const STATUS: Record<SaleSummaryDto['status'], { label: string; tone: 'success' | 'warning' | 'danger' | 'muted' }> = {
   held: { label: 'En espera', tone: 'muted' },
@@ -35,6 +36,21 @@ export function SalesPage(_props: PageProps) {
   const registers = useLoad(() => (can('cash.open') || can('reports.global') ? call(api().cash.list({ limit: 30 })) : Promise.resolve([])), [])
   const sales = useLoad(() => call(api().sales.list({ cashRegisterId: registerId })), [registerId])
   const [detailId, setDetailId] = useState<number | null>(null)
+  const [folio, setFolio] = useState('')
+  const [findError, setFindError] = useState<string | null>(null)
+
+  const findByFolio = async (e?: FormEvent) => {
+    e?.preventDefault()
+    if (!folio.trim()) return
+    setFindError(null)
+    try {
+      const found = await call(api().sales.findByFolio({ folio: folio.trim() }))
+      setDetailId(found.id)
+      setFolio('')
+    } catch (err) {
+      setFindError(errorMessage(err))
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -42,18 +58,33 @@ export function SalesPage(_props: PageProps) {
         title="Ventas"
         description={can('reports.global') ? 'Todas las ventas de la sesión de caja.' : 'Tus ventas de la sesión de caja.'}
         actions={
-          (registers.data?.length ?? 0) > 0 ? (
-            <Select value={registerId ?? ''} onChange={(e) => setRegisterId(e.target.value ? Number(e.target.value) : null)} className="w-72">
-              <option value="">Caja abierta</option>
-              {registers.data!.map((r) => (
-                <option key={r.id} value={r.id}>
-                  #{r.id} · {formatDateTime(r.openedAt)} {r.status === 'open' ? '(abierta)' : ''}
-                </option>
-              ))}
-            </Select>
-          ) : undefined
+          <div className="flex items-center gap-2">
+            <form onSubmit={(e) => void findByFolio(e)} className="flex items-center gap-1">
+              <Input
+                aria-label="Buscar venta por folio"
+                placeholder="Folio (V-000123)"
+                value={folio}
+                onChange={(e) => setFolio(e.target.value)}
+                className="w-44"
+              />
+              <Button type="submit" variant="outline" disabled={!folio.trim()}>
+                <Search /> Buscar
+              </Button>
+            </form>
+            {(registers.data?.length ?? 0) > 0 && (
+              <Select value={registerId ?? ''} onChange={(e) => setRegisterId(e.target.value ? Number(e.target.value) : null)} className="w-72">
+                <option value="">Caja abierta</option>
+                {registers.data!.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    #{r.id} · {formatDateTime(r.openedAt)} {r.status === 'open' ? '(abierta)' : ''}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </div>
         }
       />
+      {findError && <Alert>{findError}</Alert>}
       {sales.error && <Alert>{sales.error}</Alert>}
       <Card>
         <Table>
@@ -106,7 +137,22 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
   const [collecting, setCollecting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [payError, setPayError] = useState<string | null>(null)
+  const [cancelling, setCancelling] = useState(false)
+  const [refunding, setRefunding] = useState(false)
   const sale: SaleDto | undefined = detail.data?.sale
+  const canRefund =
+    !!sale &&
+    (sale.status === 'completed' || sale.status === 'partially_refunded') &&
+    sale.balanceDue === 0 &&
+    !sale.hasPendingTransfer &&
+    sale.lines.some((l) => l.qtyRefunded < l.qty)
+
+  const afterChange = async () => {
+    setCancelling(false)
+    setRefunding(false)
+    await detail.reload()
+    onChanged()
+  }
 
   const reprint = async () => {
     if (!sale) return
@@ -143,6 +189,16 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
       footer={
         sale && (
           <>
+            {sale.status === 'completed' && (
+              <Button variant="ghost" className="mr-auto text-destructive" onClick={() => setCancelling(true)}>
+                <Ban /> Cancelar venta
+              </Button>
+            )}
+            {canRefund && (
+              <Button variant="outline" onClick={() => setRefunding(true)}>
+                <Undo2 /> Devolución
+              </Button>
+            )}
             {sale.balanceDue > 0 && <Button onClick={() => setCollecting(true)}>Cobrar saldo de {money(sale.balanceDue)}</Button>}
             <Button variant="outline" onClick={() => void reprint()}>
               <Printer /> Reimprimir ticket
@@ -162,6 +218,11 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
               {sale.authorizedByName && <span>Autorizó: {sale.authorizedByName}</span>}
               <SaleStatus sale={sale} />
             </div>
+            {sale.status === 'cancelled' && (
+              <Alert tone="warning">
+                Cancelada {formatDateTime(sale.cancelledAt)} por {sale.cancelledByName}: {sale.cancelReason}
+              </Alert>
+            )}
             <Table>
               <THead>
                 <Tr>
@@ -178,7 +239,12 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
                     <Td>
                       {l.productName} {l.priceType === 'wholesale' && <Badge tone="muted">Mayoreo</Badge>}
                     </Td>
-                    <Td className="text-right">{qty(l.qty, l.factor, l.baseUnit)}</Td>
+                    <Td className="text-right">
+                      {qty(l.qty, l.factor, l.baseUnit)}
+                      {l.qtyRefunded > 0 && (
+                        <span className="block text-xs text-muted-foreground">devuelto {qty(l.qtyRefunded, l.factor, l.baseUnit)}</span>
+                      )}
+                    </Td>
                     <Td className="text-right tabular-nums">{money(l.unitPrice)}</Td>
                     <Td className="text-right tabular-nums">{l.discountAmount ? `-${money(l.discountAmount)}` : ''}</Td>
                     <Td className="text-right tabular-nums">{money(l.lineTotal)}</Td>
@@ -219,6 +285,41 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
                 ))}
               </TBody>
             </Table>
+            {sale.refunds.length > 0 && (
+              <Table>
+                <THead>
+                  <Tr>
+                    <Th>Devolución</Th>
+                    <Th>Productos</Th>
+                    <Th>Por</Th>
+                    <Th className="text-right">Importe</Th>
+                  </Tr>
+                </THead>
+                <TBody>
+                  {sale.refunds.map((r) => (
+                    <Tr key={r.id}>
+                      <Td className="text-xs">
+                        {formatDateTime(r.createdAt)}
+                        <span className="block text-muted-foreground">
+                          {r.userName}
+                          {r.authorizedByName ? ` · autorizó ${r.authorizedByName}` : ''}
+                        </span>
+                      </Td>
+                      <Td className="text-xs">
+                        {r.items.map((i, idx) => (
+                          <span key={idx} className="block">
+                            {i.productName} · {qty(i.qty, i.factor, i.baseUnit)} {i.restock ? '' : '(merma)'}
+                          </span>
+                        ))}
+                        <span className="block text-muted-foreground">{r.reason}</span>
+                      </Td>
+                      <Td>{r.method === 'cash' ? 'Efectivo' : 'Transferencia'}</Td>
+                      <Td className="text-right tabular-nums">-{money(r.total)}</Td>
+                    </Tr>
+                  ))}
+                </TBody>
+              </Table>
+            )}
           </div>
           <TicketPreview html={detail.data.html} />
         </div>
@@ -233,6 +334,24 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
           error={payError}
           onClose={() => setCollecting(false)}
           onSubmit={(p) => void collect(p)}
+        />
+      )}
+      {sale && (
+        <CancelSaleDialog
+          sale={sale}
+          open={cancelling}
+          onClose={() => setCancelling(false)}
+          onCancel={(input) => call(api().sales.cancel({ saleId: sale.id, ...input }))}
+          onDone={() => void afterChange()}
+        />
+      )}
+      {sale && (
+        <RefundDialog
+          sale={sale}
+          open={refunding}
+          onClose={() => setRefunding(false)}
+          onRefund={(input) => call(api().sales.refund({ saleId: sale.id, ...input }))}
+          onDone={() => void afterChange()}
         />
       )}
     </Dialog>

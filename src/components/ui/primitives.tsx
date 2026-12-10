@@ -1,3 +1,4 @@
+import { cloneElement, isValidElement, useId } from 'react'
 import type { ComponentProps, HTMLAttributes, LabelHTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react'
 import { cn } from '@/lib/utils'
 
@@ -79,10 +80,14 @@ export function EmptyRow({ colSpan, children }: { colSpan: number; children: Rea
 
 /** Campo con etiqueta, ayuda y error. */
 export function Field({ label, error, hint, children, className }: { label: string; error?: string; hint?: string; children: ReactNode; className?: string }) {
+  const generated = useId()
+  // Asocia la etiqueta con el control (accesibilidad y lectores de pantalla) cuando hay un solo hijo.
+  const single = isValidElement<{ id?: string }>(children) ? children : null
+  const id = single ? (single.props.id ?? generated) : undefined
   return (
     <div className={cn('grid gap-1.5', className)}>
-      <Label>{label}</Label>
-      {children}
+      <Label htmlFor={id}>{label}</Label>
+      {single && single.props.id === undefined ? cloneElement(single, { id }) : children}
       {error ? <p className="text-xs text-destructive">{error}</p> : hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
     </div>
   )

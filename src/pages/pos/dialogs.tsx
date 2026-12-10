@@ -145,12 +145,14 @@ export function AuthorizationDialog({
   reason,
   busy,
   error,
+  confirmLabel = 'Autorizar y cobrar',
   onClose,
   onSubmit
 }: {
   reason: string | null
   busy: boolean
   error: string | null
+  confirmLabel?: string
   onClose: () => void
   onSubmit: (credentials: { username: string; password: string }) => void
 }) {
@@ -178,7 +180,7 @@ export function AuthorizationDialog({
             Cancelar
           </Button>
           <Button onClick={() => submit()} disabled={busy || !username || !password}>
-            Autorizar y cobrar
+            {confirmLabel}
           </Button>
         </>
       }

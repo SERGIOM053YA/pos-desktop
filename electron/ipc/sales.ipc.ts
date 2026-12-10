@@ -5,7 +5,7 @@ import type { HandlerDef, IpcDeps } from './handler'
 
 /** Caja, ventas, pagos y tickets. */
 export function salesHandlers({ services, printer, logger }: IpcDeps): HandlerDef[] {
-  const { cash, sales, payments, tickets, settings } = services
+  const { cash, sales, refunds, payments, tickets, settings } = services
   return [
     { channel: IPC.cash.current, access: 'session', run: (c) => cash.current(c.userId!) },
     { channel: IPC.cash.open, access: 'session', run: (c, i) => cash.open(c.userId!, i) },
@@ -21,6 +21,10 @@ export function salesHandlers({ services, printer, logger }: IpcDeps): HandlerDe
     { channel: IPC.sales.get, access: 'session', run: (c, i) => sales.get(c.userId!, i) },
     { channel: IPC.sales.list, access: 'session', run: (c, i) => sales.list(c.userId!, i) },
     { channel: IPC.sales.collectBalance, access: 'session', run: (c, i) => sales.collectBalance(c.userId!, i) },
+    { channel: IPC.sales.findByFolio, access: 'session', run: (c, i) => refunds.findByFolio(c.userId!, i) },
+    { channel: IPC.sales.cancel, access: 'session', run: (c, i) => refunds.cancel(c.userId!, i) },
+    { channel: IPC.sales.refund, access: 'session', run: (c, i) => refunds.refund(c.userId!, i) },
+    { channel: IPC.sales.refunds, access: 'session', run: (c, i) => refunds.list(c.userId!, i) },
 
     { channel: IPC.payments.pending, access: 'session', run: (c) => payments.pending(c.userId!) },
     { channel: IPC.payments.verify, access: 'session', run: (c, i) => payments.verify(c.userId!, i) },

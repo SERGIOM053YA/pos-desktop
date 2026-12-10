@@ -159,6 +159,11 @@ describe('N4: TicketService', () => {
       authorizedByName: null,
       lines: [],
       payments,
+      cancelledAt: null,
+      cancelledByName: null,
+      cancelReason: null,
+      refundedTotal: 0,
+      refunds: [],
       ...extra
     })
 

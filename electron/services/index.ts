@@ -11,6 +11,7 @@ import type { PasswordHasher } from './password'
 import { PaymentService } from './payment.service'
 import { PricingService } from './pricing.service'
 import { ProductService } from './product.service'
+import { RefundService } from './refund.service'
 import { SalesService } from './sales.service'
 import { SettingsService } from './settings.service'
 import { TicketService } from './ticket.service'
@@ -30,6 +31,7 @@ export interface Services {
   cash: CashService
   payments: PaymentService
   sales: SalesService
+  refunds: RefundService
   tickets: TicketService
 }
 
@@ -46,6 +48,7 @@ export function createServices(handle: DatabaseHandle, clock: Clock, hasher: Pas
   const cash = new CashService(ctx, access, audit)
   const payments = new PaymentService(ctx, access, audit)
   const sales = new SalesService(ctx, access, audit, auth, pricing, payments, cash, inventory)
+  const refunds = new RefundService(ctx, access, audit, auth, cash, inventory, sales)
   return {
     ctx,
     access,
@@ -60,6 +63,7 @@ export function createServices(handle: DatabaseHandle, clock: Clock, hasher: Pas
     cash,
     payments,
     sales,
+    refunds,
     tickets: new TicketService(access, audit, settings, sales)
   }
 }

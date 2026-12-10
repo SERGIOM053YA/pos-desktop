@@ -113,8 +113,25 @@ describe('canales IPC de catálogo, inventario, usuarios, caja, ventas y tickets
     expect(printed).toHaveLength(2)
     expect(await r.ok(IPC.tickets.printers)).toEqual([{ name: 'EPSON', displayName: 'Epson TM' }])
 
+    // Sprint 3: búsqueda por folio, devolución parcial y cancelación.
+    const found = await r.ok<{ id: number; lines: Array<{ id: number }> }>(IPC.sales.findByFolio, { folio: 'V-000001' })
+    expect(found.id).toBe(done.sale.id)
+    const refund = await r.ok<{ refund: { total: number }; sale: { status: string } }>(IPC.sales.refund, {
+      saleId: found.id,
+      lines: [{ saleDetailId: found.lines[0]!.id, qty: 1, restock: true }],
+      method: 'cash',
+      reason: 'Botella abierta'
+    })
+    expect(refund).toMatchObject({ refund: { total: 1500 }, sale: { status: 'partially_refunded' } })
+    expect(await r.ok<unknown[]>(IPC.sales.refunds, {})).toHaveLength(1)
+    const second = await r.ok<{ sale: { id: number } }>(IPC.sales.complete, {
+      lines: [{ productId: product.id, qty: 1 }],
+      payments: { cashReceived: 1500, transfers: [] }
+    })
+    expect(await r.ok(IPC.sales.cancel, { saleId: second.sale.id, reason: 'Error de captura' })).toMatchObject({ status: 'cancelled' })
+
     expect(await r.ok(IPC.cash.summary, { cashRegisterId: register.id })).toMatchObject({ register: { id: register.id } })
-    const closed = await r.ok<{ register: { status: string } }>(IPC.cash.close, { countedCash: 13500 })
+    const closed = await r.ok<{ register: { status: string } }>(IPC.cash.close, { countedCash: 12000 })
     expect(closed.register.status).toBe('closed')
     expect(await r.ok<unknown[]>(IPC.cash.list, {})).toHaveLength(1)
     expect(r.errors).toEqual([])

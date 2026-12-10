@@ -93,7 +93,8 @@ export class CashService {
     })
   }
 
-  private expectedCash(register: CashRegisterRow): number {
+  /** Efectivo esperado en caja en este momento (para validar salidas y devoluciones). */
+  expectedCash(register: CashRegisterRow): number {
     const t = this.ctx.repos.cash.totals(register.id)
     return register.openingAmount + t.cashSales + t.movementsIn - t.movementsOut - t.cashRefunds
   }

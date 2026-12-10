@@ -3,6 +3,7 @@ import { CashRepository } from '../database/repositories/cash.repository'
 import { CatalogRepository } from '../database/repositories/catalog.repository'
 import { InventoryRepository } from '../database/repositories/inventory.repository'
 import { ProductRepository } from '../database/repositories/product.repository'
+import { RefundRepository } from '../database/repositories/refund.repository'
 import { RoleRepository } from '../database/repositories/role.repository'
 import { SaleRepository } from '../database/repositories/sale.repository'
 import { AuditRepository, SequenceRepository, SettingsRepository } from '../database/repositories/system.repository'
@@ -17,6 +18,7 @@ export interface Repositories {
   products: ProductRepository
   inventory: InventoryRepository
   sales: SaleRepository
+  refunds: RefundRepository
   cash: CashRepository
   audit: AuditRepository
   settings: SettingsRepository
@@ -40,6 +42,7 @@ export function createRepositories(handle: DatabaseHandle): Repositories {
     products: new ProductRepository(db, sqlite),
     inventory: new InventoryRepository(db, sqlite),
     sales: new SaleRepository(db, sqlite),
+    refunds: new RefundRepository(db, sqlite),
     cash: new CashRepository(db, sqlite),
     audit: new AuditRepository(db),
     settings: new SettingsRepository(db),

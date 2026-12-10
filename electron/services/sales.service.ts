@@ -61,7 +61,10 @@ export class SalesService {
       ...summary,
       authorizedByName: this.ctx.repos.sales.authorizedByName(saleId),
       lines: this.ctx.repos.sales.lines(saleId),
-      payments: this.ctx.repos.sales.payments(saleId)
+      payments: this.ctx.repos.sales.payments(saleId),
+      ...this.ctx.repos.sales.cancellation(saleId),
+      refundedTotal: this.ctx.repos.refunds.refundedTotal(saleId),
+      refunds: this.ctx.repos.refunds.listBySale(saleId)
     }
   }
 

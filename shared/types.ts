@@ -203,6 +203,8 @@ export interface SaleLineDto {
   discountAmount: number
   lineTotal: number
   qtyRefunded: number
+  /** Importe ya devuelto de la línea (suma de refund_items.amount). */
+  refundedAmount: number
 }
 
 export interface PaymentDto {
@@ -248,6 +250,45 @@ export interface SaleDto extends SaleSummaryDto {
   authorizedByName: string | null
   lines: SaleLineDto[]
   payments: PaymentDto[]
+  cancelledAt: string | null
+  cancelledByName: string | null
+  cancelReason: string | null
+  /** Suma de devoluciones registradas. */
+  refundedTotal: number
+  refunds: RefundDto[]
+}
+
+// ---------------------------------------------------------------------------
+// Cancelaciones y devoluciones (Sprint 3, RF-015)
+
+export interface RefundItemDto {
+  saleDetailId: number
+  productName: string
+  qty: number
+  factor: number
+  baseUnit: BaseUnit
+  amount: number
+  /** true = regresó al lote de origen; false = merma. */
+  restock: boolean
+}
+
+export interface RefundDto {
+  id: number
+  saleId: number
+  saleFolio: string | null
+  cashRegisterId: number
+  method: 'cash' | 'transfer'
+  total: number
+  reason: string
+  userName: string
+  authorizedByName: string | null
+  createdAt: string
+  items: RefundItemDto[]
+}
+
+export interface RefundResult {
+  refund: RefundDto
+  sale: SaleDto
 }
 
 /** Línea de un carrito apartado, lista para volver al punto de venta. */

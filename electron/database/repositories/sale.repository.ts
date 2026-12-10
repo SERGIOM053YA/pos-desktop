@@ -110,7 +110,8 @@ export class SaleRepository {
       .prepare(
         `SELECT d.id, d.product_id AS productId, d.product_name AS productName, d.qty, d.unit_factor AS factor,
                 un.base_unit AS baseUnit, d.unit_price AS unitPrice, d.price_type AS priceType,
-                d.discount_amount AS discountAmount, d.line_total AS lineTotal, d.qty_refunded AS qtyRefunded
+                d.discount_amount AS discountAmount, d.line_total AS lineTotal, d.qty_refunded AS qtyRefunded,
+                COALESCE((SELECT SUM(ri.amount) FROM refund_items ri WHERE ri.sale_detail_id = d.id), 0) AS refundedAmount
          FROM sale_details d
          JOIN products p ON p.id = d.product_id
          JOIN units un ON un.id = p.unit_id
@@ -186,6 +187,45 @@ export class SaleRepository {
     return this.sqlite
       .prepare(`${PAYMENT_SELECT} ${where} ORDER BY p.id`)
       .all(cashRegisterId === null ? {} : { cashRegisterId }) as PaymentDto[]
+  }
+
+  /** Id de una venta confirmada (no borrador) por su folio. */
+  findIdByFolio(folio: string): number | undefined {
+    const row = this.sqlite.prepare(`SELECT id FROM sales WHERE folio = ? AND status <> 'held'`).get(folio) as
+      | { id: number }
+      | undefined
+    return row?.id
+  }
+
+  cancellation(saleId: number): { cancelledAt: string | null; cancelledByName: string | null; cancelReason: string | null } {
+    return this.sqlite
+      .prepare(
+        `SELECT s.cancelled_at AS cancelledAt, u.full_name AS cancelledByName, s.cancel_reason AS cancelReason
+         FROM sales s LEFT JOIN users u ON u.id = s.cancelled_by WHERE s.id = ?`
+      )
+      .get(saleId) as { cancelledAt: string | null; cancelledByName: string | null; cancelReason: string | null }
+  }
+
+  detailRows(saleId: number): SaleDetailRow[] {
+    return this.db.select().from(saleDetails).where(eq(saleDetails.saleId, saleId)).orderBy(saleDetails.id).all()
+  }
+
+  updateDetail(id: number, patch: Partial<Pick<SaleDetailRow, 'qtyRefunded'>>): void {
+    this.db.update(saleDetails).set(patch).where(eq(saleDetails.id, id)).run()
+  }
+
+  /** Lotes consumidos por una línea, en el orden en que se asignaron (FEFO/FIFO). */
+  detailBatches(saleDetailId: number): Array<typeof saleDetailBatches.$inferSelect> {
+    return this.db
+      .select()
+      .from(saleDetailBatches)
+      .where(eq(saleDetailBatches.saleDetailId, saleDetailId))
+      .orderBy(saleDetailBatches.id)
+      .all()
+  }
+
+  paymentRows(saleId: number): PaymentRow[] {
+    return this.db.select().from(payments).where(eq(payments.saleId, saleId)).orderBy(payments.id).all()
   }
 
   countBatchesForSale(saleId: number): number {

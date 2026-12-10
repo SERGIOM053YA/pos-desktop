@@ -3,6 +3,7 @@ import type { Result } from './result'
 import type { AdjustmentInput, StockReceiptInput } from './schemas/inventory.schema'
 import type { CashMovementInput, CloseRegisterInput, OpenRegisterInput } from './schemas/cash.schema'
 import type { CollectBalanceInput, CompleteSaleInput, HoldSaleInput, VerifyTransferInput } from './schemas/sale.schema'
+import type { CancelSaleInput, RefundSaleInput } from './schemas/refund.schema'
 import type { ProductCreateInput, ProductSearchInput, ProductUpdateInput } from './schemas/product.schema'
 import type { ChangePasswordInput, LoginInput, RecoverInput, SetupInput } from './schemas/auth.schema'
 import type { CreateUserInput, SetRolePermissionsInput, UpdateUserInput } from './schemas/user.schema'
@@ -15,6 +16,8 @@ import type {
   HeldSaleDto,
   PaymentDto,
   PrinterDto,
+  RefundDto,
+  RefundResult,
   SaleDto,
   SaleSummaryDto,
   TicketData,
@@ -99,7 +102,11 @@ export const IPC = {
     discardHeld: 'sales:discard-held',
     get: 'sales:get',
     list: 'sales:list',
-    collectBalance: 'sales:collect-balance'
+    collectBalance: 'sales:collect-balance',
+    findByFolio: 'sales:find-by-folio',
+    cancel: 'sales:cancel',
+    refund: 'sales:refund',
+    refunds: 'sales:refunds'
   },
   payments: { pending: 'payments:pending', verify: 'payments:verify' },
   tickets: { preview: 'tickets:preview', print: 'tickets:print', printers: 'tickets:printers' }
@@ -179,6 +186,10 @@ export interface PosApi {
     get(input: { saleId: number }): R<SaleDto>
     list(input?: { cashRegisterId?: number | null; limit?: number; offset?: number }): R<SaleSummaryDto[]>
     collectBalance(input: CollectBalanceInput): R<CompleteSaleResult>
+    findByFolio(input: { folio: string }): R<SaleDto>
+    cancel(input: CancelSaleInput): R<SaleDto>
+    refund(input: RefundSaleInput): R<RefundResult>
+    refunds(input?: { cashRegisterId?: number | null }): R<RefundDto[]>
   }
   payments: {
     pending(): R<PaymentDto[]>
