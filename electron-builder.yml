@@ -7,6 +7,10 @@ files:
   - out/**
   - package.json
   - '!**/*.map'
+  # Solo se distribuye para Windows x64: fuera los binarios de otras plataformas.
+  - '!**/node_modules/better-sqlite3/prebuilds/{darwin,linux,linuxmusl}-*.node'
+  - '!**/node_modules/better-sqlite3/prebuilds/win32-arm64.node'
+  - '!**/node_modules/better-sqlite3/{deps,src}/**'
 extraResources:
   - from: electron/database/migrations
     to: migrations
