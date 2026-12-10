@@ -1,3 +1,4 @@
+import type { PermissionKey } from '@shared/permissions'
 import { formatMoney, lineAmount } from '@shared/money'
 import {
   collectBalanceSchema,
@@ -30,6 +31,21 @@ const AUTH_LABEL: Record<SaleAuthorization, string> = {
  * FEFO/FIFO, movimientos de inventario, pagos, folio consecutivo y auditoría (RN-005, RN-025).
  * Si algo falla, no queda nada registrado (RNF-003).
  */
+/**
+ * INT-S3-001: quién puede ver el detalle y el ticket de una venta ya registrada. Además del vendedor y de
+ * reports.global, quien puede cancelar o devolver necesita consultar ventas ajenas (mismo criterio que
+ * la búsqueda por folio). La lista de ventas de la caja sigue limitada por reports.global.
+ */
+/** Permisos con los que se puede abrir una venta (y su ticket); después se aplica canSeeSale. */
+export const SALE_VIEW_PERMISSIONS: PermissionKey[] = ['sales.create', 'reports.global', 'reports.own', 'sales.refund', 'sales.cancel']
+
+export function canSeeSale(actor: Actor, sale: { userId: number; status: string }): boolean {
+  if (sale.userId === actor.userId || actor.permissions.has('reports.global')) return true
+  // Una venta en espera ajena no se cancela ni se devuelve: no hay motivo para abrirla.
+  if (sale.status === 'held') return false
+  return actor.permissions.has('sales.refund') || actor.permissions.has('sales.cancel')
+}
+
 export class SalesService {
   constructor(
     private readonly ctx: ServiceContext,
@@ -49,8 +65,8 @@ export class SalesService {
     return actor.permissions.has('reports.global')
   }
 
-  private assertCanSee(actor: Actor, saleUserId: number): void {
-    if (!this.canSeeAll(actor) && saleUserId !== actor.userId) throw forbidden('Solo puedes consultar tus ventas')
+  private assertCanSee(actor: Actor, sale: { userId: number; status: string }): void {
+    if (!canSeeSale(actor, sale)) throw forbidden('Solo puedes consultar tus ventas')
   }
 
   /** Venta completa con líneas y pagos, sin verificar permisos (uso interno). */
@@ -70,9 +86,9 @@ export class SalesService {
 
   get(actorId: number, input: unknown): SaleDto {
     const { saleId } = saleIdSchema.parse(input)
-    const actor = this.access.requireAny(actorId, ['sales.create', 'reports.global', 'reports.own'])
+    const actor = this.access.requireAny(actorId, SALE_VIEW_PERMISSIONS)
     const sale = this.saleDto(saleId)
-    this.assertCanSee(actor, sale.userId)
+    this.assertCanSee(actor, sale)
     return sale
   }
 

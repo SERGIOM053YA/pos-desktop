@@ -23,7 +23,7 @@ interface FakeWindow {
 }
 
 function fakeElectron(userData: string) {
-  const calls = { quit: 0, errorBoxes: [] as string[], handled: [] as string[], windows: [] as FakeWindow[], menu: 0, hardened: 0 }
+  const calls = { quit: 0, exits: [] as number[], errorBoxes: [] as string[], handled: [] as string[], windows: [] as FakeWindow[], menu: 0, hardened: 0 }
   let printBehavior: FakeWindow['onPrint'] = null
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   const app = {
@@ -38,6 +38,9 @@ function fakeElectron(userData: string) {
     whenReady: () => Promise.resolve(),
     quit: () => {
       calls.quit++
+    },
+    exit: (code: number) => {
+      calls.exits.push(code)
     }
   }
   class BrowserWindow {
@@ -114,6 +117,8 @@ afterEach(() => {
   active?.quit()
   active = null
   vi.doUnmock('electron')
+  vi.doUnmock('../../electron/services/exit-backup')
+  vi.doUnmock('../../electron/database/connection')
   vi.useRealTimers()
   removeTempDir(dir)
 })
@@ -178,6 +183,71 @@ describe('BE-001 en electron/main.ts', () => {
     expect(prevented).toBe(1)
     expect(openFilesUnder(dir)).toEqual([])
   })
+
+  it('BE-S3-002: si el respaldo al salir agota el tiempo, termina con app.exit(0) sin cerrar la base', async () => {
+    const file = join(dir, 'pos_database.sqlite')
+    const h = openDatabase(file)
+    runMigrations(h, MIGRATIONS)
+    seedDatabase(h, '2026-12-09T18:00:00.000Z')
+    await createServices(h, new FixedClock('2026-12-09T18:00:00.000Z'), fastHasher).auth.createInitialSuperadmin(SUPERADMIN)
+    h.close()
+
+    // El respaldo sigue en curso (sqlite.backup() activo) cuando vence el límite.
+    vi.doMock('../../electron/services/exit-backup', () => ({ runExitBackup: async () => 'timeout' }))
+    const closes: string[] = []
+    vi.doMock('../../electron/database/connection', async (importOriginal) => {
+      const real = await importOriginal<typeof import('../../electron/database/connection')>()
+      return {
+        ...real,
+        openDatabase: (path: string) => {
+          const handle = real.openDatabase(path)
+          const close = handle.close.bind(handle)
+          handle.close = () => {
+            closes.push(path)
+            close()
+          }
+          return handle
+        }
+      }
+    })
+    const fake = fakeElectron(dir)
+    mockElectron(fake)
+    await import('../../electron/main')
+    await flush()
+    expect(fake.calls.windows).toHaveLength(1)
+    let prevented = 0
+    fake.quitWith({ preventDefault: () => prevented++ })
+    for (let i = 0; i < 100 && fake.calls.exits.length === 0; i++) await flush()
+    expect(prevented).toBe(1)
+    expect(fake.calls.exits).toEqual([0])
+    expect(fake.calls.quit).toBe(0)
+    expect(closes).toEqual([])
+    // Control de la prueba: el contador sí ve los cierres de main.ts (un cierre posterior se registra).
+    fake.quit()
+    expect(closes).toEqual([file])
+  })
+
+  for (const outcome of ['ok', 'skipped', 'failed'] as const) {
+    it(`BE-S3-002: con '${outcome}' cierra la base y pide app.quit()`, async () => {
+      const file = join(dir, 'pos_database.sqlite')
+      const h = openDatabase(file)
+      runMigrations(h, MIGRATIONS)
+      seedDatabase(h, '2026-12-09T18:00:00.000Z')
+      await createServices(h, new FixedClock('2026-12-09T18:00:00.000Z'), fastHasher).auth.createInitialSuperadmin(SUPERADMIN)
+      h.close()
+      vi.doMock('../../electron/services/exit-backup', () => ({ runExitBackup: async () => outcome }))
+      const fake = fakeElectron(dir)
+      mockElectron(fake)
+      await import('../../electron/main')
+      await flush()
+      fake.quitWith({ preventDefault: () => {} })
+      for (let i = 0; i < 100 && fake.calls.quit === 0; i++) await flush()
+      expect(fake.calls.quit).toBe(1)
+      expect(fake.calls.exits).toEqual([])
+      expect(openFilesUnder(dir)).toEqual([])
+      if (process.platform !== 'linux') withFsRetries(() => renameSync(file, `${file}.liberado`))
+    })
+  }
 
   it('con una base dañada muestra el error, cierra la app y NO registra IPC ni abre ventana', async () => {
     const file = join(dir, 'pos_database.sqlite')

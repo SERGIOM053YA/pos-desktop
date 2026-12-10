@@ -3,6 +3,7 @@
   "productName": "POS Desktop",
   "version": "0.1.0",
   "description": "Punto de venta de escritorio para Windows, sin conexion a Internet.",
+  "author": "Sergio",
   "private": true,
   "main": "out/main/index.js",
   "scripts": {

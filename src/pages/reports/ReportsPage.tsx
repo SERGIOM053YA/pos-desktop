@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Download, RefreshCw } from 'lucide-react'
 import { centsToNumber, toCsv, type CsvCell } from '@shared/csv'
 import { fromBaseQty } from '@shared/units'
@@ -74,6 +74,27 @@ export function ReportsPage(_props: PageProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const canListUsers = global && can('users.view')
+
+  // UX-S3-002: con users.view el selector de cajero se llena desde el inicio. Sin ese permiso (o si falla
+  // la consulta) se llena con los cajeros que aparezcan en cada reporte.
+  useEffect(() => {
+    if (!canListUsers) return
+    let alive = true
+    call(api().users.list())
+      .then((users) => {
+        if (!alive) return
+        setCashiers((prev) => {
+          const next = new Map(prev)
+          for (const u of users) if (!next.has(u.id)) next.set(u.id, u.fullName)
+          return next
+        })
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [canListUsers])
 
   const run = async () => {
     setBusy(true)

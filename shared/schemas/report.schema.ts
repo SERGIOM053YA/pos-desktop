@@ -49,7 +49,9 @@ export const saveCsvSchema = z.object({
     .trim()
     .min(1)
     .max(120)
-    .regex(/^[^\\/:*?"<>|]+$/, 'Nombre de archivo inválido'),
+    .regex(/^[^\\/:*?"<>|]+$/, 'Nombre de archivo inválido')
+    // BE-S3-003: . y .. son nombres reservados (carpeta actual y superior).
+    .refine((name) => name !== '.' && name !== '..', 'Nombre de archivo inválido'),
   content: z.string().max(50_000_000),
   /** Para la auditoría: qué se exportó. */
   report: z.string().trim().min(1).max(40)

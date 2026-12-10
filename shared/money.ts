@@ -28,6 +28,25 @@ export function divRoundHalfUp(numerator: number, denominator: number): number {
 }
 
 /**
+ * a × b ÷ c con redondeo medio hacia arriba, calculado completo en BigInt: el producto intermedio puede
+ * superar Number.MAX_SAFE_INTEGER sin perder precisión. Solo el resultado debe ser un entero seguro.
+ */
+export function mulDivRoundHalfUp(a: number, b: number, c: number): number {
+  assertSafeInteger(a, 'factor a')
+  assertSafeInteger(b, 'factor b')
+  assertSafeInteger(c, 'divisor')
+  if (c <= 0) throw new MoneyError('El divisor debe ser mayor que cero')
+  const n = BigInt(a) * BigInt(b)
+  const d = BigInt(c)
+  const negative = n < 0n
+  const abs = negative ? -n : n
+  const q = (2n * abs + d) / (2n * d)
+  const big = negative ? -q : q
+  if (big > BigInt(Number.MAX_SAFE_INTEGER) || big < -BigInt(Number.MAX_SAFE_INTEGER)) throw new MoneyError('Importe fuera de rango')
+  const result = Number(big)
+  return result === 0 ? 0 : result
+}
+/**
  * Importe de una línea: cantidad en unidad base × precio por unidad comercial ÷ factor.
  * Ejemplo RF-008: 350 g × 18000 ¢/kg ÷ 1000 = 6300 ¢.
  * El redondeo se aplica una sola vez por línea.

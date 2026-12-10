@@ -210,7 +210,15 @@ app.on('before-quit', (event?: { preventDefault(): void }) => {
   }
   event.preventDefault()
   exitBackupDone = true
-  void runExitBackup(services.backups, appSession?.peek() ?? null, EXIT_BACKUP_TIMEOUT_MS, logger).finally(() => {
+  void runExitBackup(services.backups, appSession?.peek() ?? null, EXIT_BACKUP_TIMEOUT_MS, logger).then((outcome) => {
+    if (outcome === 'timeout') {
+      // BE-S3-002: sqlite.backup() sigue corriendo sobre esta conexión; cerrarla ahora la dejaría a medias.
+      // Se termina el proceso sin cerrar: SQLite recupera el WAL al siguiente arranque y el `.partial`
+      // sobrante se borra en el siguiente respaldo.
+      logger.error('Cierre sin cerrar la base: el respaldo al salir no terminó a tiempo')
+      app.exit(0)
+      return
+    }
     closeDatabase()
     app.quit()
   })

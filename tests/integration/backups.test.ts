@@ -79,6 +79,9 @@ async function sell(app: FileApp): Promise<void> {
   })
 }
 
+/** SEC-S3-001: simula elegir el archivo en el diálogo nativo (único camino para aprobar una ruta externa). */
+const approve = (app: FileApp, path: string, userId = app.superadminId) => app.services.backups.pickExternalFile(userId, async () => path)
+
 const salesIn = (file: string) => {
   const db = new Database(file, { readonly: true })
   try {
@@ -194,6 +197,7 @@ describe('respaldos (RF-014, CA-015)', () => {
       const o = new Database(other)
       o.exec('CREATE TABLE x (id INTEGER)')
       o.close()
+      await approve(app, other)
       expect(await app.services.backups.inspect(app.superadminId, { filePath: other })).toMatchObject({
         isPosDatabase: false,
         restorable: false,
@@ -202,6 +206,7 @@ describe('respaldos (RF-014, CA-015)', () => {
 
       const junk = join(dir, 'basura.sqlite')
       writeFileSync(junk, 'esto no es sqlite')
+      await approve(app, junk)
       expect(await app.services.backups.inspect(app.superadminId, { filePath: junk })).toMatchObject({ integrityOk: false, restorable: false })
 
       const b = await app.services.backups.createManual(app.adminId)
@@ -213,13 +218,15 @@ describe('respaldos (RF-014, CA-015)', () => {
         'UPDATE __drizzle_migrations SET created_at = created_at + 1000000 WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)'
       ).run()
       n.close()
+      await approve(app, newer)
       const insp = await app.services.backups.inspect(app.superadminId, { filePath: newer })
       expect(insp.restorable).toBe(false)
       expect(insp.problems.join(' ')).toMatch(/versión más nueva/)
 
+      await approve(app, app.dbFile)
       expect((await app.services.backups.inspect(app.superadminId, { filePath: app.dbFile })).problems.join(' ')).toMatch(/en uso/)
       expect(await codeOf(() => app.services.backups.inspect(app.superadminId, { filePath: 'rel/x.sqlite' }))).toBe('VALIDATION')
-      expect(await codeOf(() => app.services.backups.inspect(app.superadminId, { filePath: join(dir, 'no-existe.sqlite') }))).toBe('NOT_FOUND')
+      expect(await codeOf(() => app.services.backups.inspect(app.superadminId, { filePath: join(dir, 'no-existe.sqlite') }))).toBe('FORBIDDEN')
       expect(await codeOf(() => app.services.backups.inspect(app.superadminId, { backupId: 999 }))).toBe('NOT_FOUND')
       expect(await codeOf(() => app.services.backups.inspect(app.superadminId, {}))).toBe('ZOD')
     })
@@ -271,6 +278,8 @@ describe('respaldos (RF-014, CA-015)', () => {
 
       const junk = join(usb, 'danado.sqlite')
       writeFileSync(junk, 'no sirve')
+      await approve(app, junk)
+      await approve(app, external)
       expect(await codeOf(() => app.services.backups.restore(app.superadminId, { filePath: junk, confirmation: 'RESTAURAR' }))).toBe('CONFLICT')
       expect(app.handle.sqlite.open).toBe(true)
       expect(app.services.backups.list(app.superadminId).some((x) => x.trigger === 'pre_restore')).toBe(false)
@@ -378,7 +387,12 @@ describe('canales IPC de respaldos', () => {
     const b = await ok<{ id: number }>(IPC.backups.create)
     expect(await ok<unknown[]>(IPC.backups.list)).toHaveLength(1)
     expect(await ok(IPC.backups.inspect, { backupId: b.id })).toMatchObject({ restorable: true })
+    // SEC-S3-001: una ruta que no salió del diálogo se rechaza; la elegida queda aprobada.
+    copyFileSync(app.services.backups.list(app.superadminId)[0]!.filePath, join(dir, 'elegido.sqlite'))
+    const rejected = (await handlers.get(IPC.backups.inspect)!({ filePath: join(dir, 'elegido.sqlite') })) as Result<unknown>
+    expect(rejected).toMatchObject({ ok: false, code: 'FORBIDDEN' })
     expect(await ok(IPC.backups.pickFile)).toBe(join(dir, 'elegido.sqlite'))
+    expect(await ok(IPC.backups.inspect, { filePath: join(dir, 'elegido.sqlite') })).toMatchObject({ restorable: true })
     expect(await ok(IPC.backups.restore, { backupId: b.id, confirmation: 'RESTAURAR' })).toMatchObject({ restartRequired: true })
     expect(restarted).toEqual([1])
     expect(errors).toEqual([])

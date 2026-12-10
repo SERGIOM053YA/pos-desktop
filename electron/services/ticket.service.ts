@@ -5,7 +5,7 @@ import { fromBaseQty, type BaseUnit } from '@shared/units'
 import type { AccessService } from './access.service'
 import type { AuditService } from './audit.service'
 import { AppError, forbidden } from './errors'
-import type { SalesService } from './sales.service'
+import { canSeeSale, SALE_VIEW_PERMISSIONS, type SalesService } from './sales.service'
 import type { SettingsService } from './settings.service'
 
 /** Unidad comercial con la que se imprime la cantidad y el precio. */
@@ -43,9 +43,9 @@ export class TicketService {
   /** Construye el ticket de una venta confirmada. `reprint` deja constancia en auditoría. */
   build(actorId: number, input: unknown, reprint: boolean): TicketData {
     const { saleId } = saleIdSchema.parse(input)
-    const actor = this.access.requireAny(actorId, ['sales.create', 'reports.global', 'reports.own'])
+    const actor = this.access.requireAny(actorId, SALE_VIEW_PERMISSIONS)
     const sale = this.sales.saleDto(saleId)
-    if (!actor.permissions.has('reports.global') && sale.userId !== actor.userId) {
+    if (!canSeeSale(actor, sale)) {
       throw forbidden('Solo puedes imprimir tickets de tus ventas')
     }
     if (sale.status === 'held' || !sale.folio) throw new AppError('CONFLICT', 'La venta en espera no tiene ticket')

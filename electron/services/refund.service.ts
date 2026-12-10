@@ -1,6 +1,6 @@
 import { formatMoney } from '@shared/money'
 import type { PermissionKey } from '@shared/permissions'
-import { refundAmount } from '@shared/refund'
+import { refundAmount, splitRefundAmount } from '@shared/refund'
 import {
   cancelSaleSchema,
   refundSaleSchema,
@@ -18,7 +18,7 @@ import type { CashService } from './cash.service'
 import type { ServiceContext } from './context'
 import { AppError, forbidden, notFound, validation } from './errors'
 import type { InventoryService } from './inventory.service'
-import type { SalesService } from './sales.service'
+import { canSeeSale, SALE_VIEW_PERMISSIONS, type SalesService } from './sales.service'
 
 /** Lote consumido por una línea de venta, en el orden de asignación. */
 export interface ConsumedBatch {
@@ -89,19 +89,14 @@ export class RefundService {
   /** Busca una venta por folio para cancelarla o devolverla. */
   findByFolio(actorId: number, input: unknown): SaleDto {
     const { folio } = saleFolioSchema.parse(input)
-    const actor = this.access.requireAny(actorId, ['sales.create', 'reports.global', 'reports.own'])
+    const actor = this.access.requireAny(actorId, SALE_VIEW_PERMISSIONS)
     const normalized = folio.toUpperCase()
     const id =
       this.ctx.repos.sales.findIdByFolio(normalized) ??
       (/^\d+$/.test(normalized) ? this.ctx.repos.sales.findIdByFolio(`V-${normalized.padStart(6, '0')}`) : undefined)
     if (id === undefined) throw notFound(`La venta ${folio}`)
     const sale = this.sales.saleDto(id)
-    const visible =
-      sale.userId === actor.userId ||
-      actor.permissions.has('reports.global') ||
-      actor.permissions.has('sales.refund') ||
-      actor.permissions.has('sales.cancel')
-    if (!visible) throw forbidden('Solo puedes consultar tus ventas')
+    if (!canSeeSale(actor, sale)) throw forbidden('Solo puedes consultar tus ventas')
     return sale
   }
 
@@ -348,16 +343,16 @@ export class RefundService {
           today
         )
         // Si parte no pudo regresar al lote, la partida se divide en reingreso y merma.
-        const restockedAmount = outcome.wasted === 0 ? amount : Math.round((amount * outcome.restocked) / line.qty)
+        const split = splitRefundAmount(amount, outcome.restocked, outcome.restocked + outcome.wasted)
         if (outcome.restocked > 0) {
-          this.ctx.repos.refunds.insertItem({ refundId: id, saleDetailId: detail.id, qty: outcome.restocked, amount: restockedAmount, restock: true })
+          this.ctx.repos.refunds.insertItem({ refundId: id, saleDetailId: detail.id, qty: outcome.restocked, amount: split.restocked, restock: true })
         }
         if (outcome.wasted > 0) {
           this.ctx.repos.refunds.insertItem({
             refundId: id,
             saleDetailId: detail.id,
             qty: outcome.wasted,
-            amount: amount - (outcome.restocked > 0 ? restockedAmount : 0),
+            amount: split.wasted,
             restock: false
           })
         }

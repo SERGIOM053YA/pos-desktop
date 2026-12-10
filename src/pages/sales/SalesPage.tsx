@@ -130,8 +130,13 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
   const { can } = useSession()
   const detail = useLoad(async () => {
     if (saleId === null) return null
-    const [sale, preview] = await Promise.all([call(api().sales.get({ saleId })), call(api().tickets.preview({ saleId }))])
-    return { sale, html: preview.html }
+    const [sale, preview, openRegister] = await Promise.all([
+      call(api().sales.get({ saleId })),
+      call(api().tickets.preview({ saleId })),
+      // UX-S3-001: solo se cancela en la caja abierta (RN-026). Si no se puede consultar, no se ofrece.
+      call(api().cash.current()).catch(() => null)
+    ])
+    return { sale, html: preview.html, openRegisterId: openRegister?.id ?? null }
   }, [saleId])
   const [message, setMessage] = useState<string | null>(null)
   const [collecting, setCollecting] = useState(false)
@@ -140,6 +145,7 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
   const [cancelling, setCancelling] = useState(false)
   const [refunding, setRefunding] = useState(false)
   const sale: SaleDto | undefined = detail.data?.sale
+  const canCancel = !!sale && sale.status === 'completed' && detail.data?.openRegisterId === sale.cashRegisterId
   const canRefund =
     !!sale &&
     (sale.status === 'completed' || sale.status === 'partially_refunded') &&
@@ -189,7 +195,7 @@ function SaleDetailDialog({ saleId, onClose, onChanged }: { saleId: number | nul
       footer={
         sale && (
           <>
-            {sale.status === 'completed' && (
+            {canCancel && (
               <Button variant="ghost" className="mr-auto text-destructive" onClick={() => setCancelling(true)}>
                 <Ban /> Cancelar venta
               </Button>

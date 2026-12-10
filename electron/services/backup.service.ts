@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import Database from 'better-sqlite3'
 import { backupSourceSchema, restoreBackupSchema } from '@shared/schemas'
@@ -73,6 +73,28 @@ export function inspectSqliteFile(path: string): {
   }
 }
 
+/**
+ * SEC-S3-001: llave para buscar una ruta aprobada. `resolve` quita `..` y unifica separadores; en Windows
+ * se ignoran mayúsculas como lo hace NTFS por defecto. Es solo la llave: la decisión final compara la
+ * ruta real exacta (ver `realPath`).
+ */
+export function pathKey(path: string): string {
+  const full = resolve(path)
+  return process.platform === 'win32' ? full.toLowerCase() : full
+}
+
+/**
+ * Ruta real del archivo, tal como la guarda el disco: sin enlaces simbólicos ni junctions, sin nombres
+ * cortos 8.3 y con sus mayúsculas reales (así se distinguen `A.sqlite` y `a.sqlite` en carpetas NTFS
+ * que distinguen mayúsculas). Lanza si el archivo no existe.
+ */
+export function realPath(path: string): string {
+  return realpathSync.native(resolve(path))
+}
+
+/** Archivos externos aprobados por usuario; se conservan los más recientes. */
+const MAX_APPROVED_FILES = 20
+
 /** Reintenta operaciones de archivo ante bloqueos pasajeros del antivirus de Windows. */
 function retryFs<T>(operation: () => T, attempts = 5): T {
   for (let attempt = 1; ; attempt++) {
@@ -104,6 +126,12 @@ const stamp = (iso: string) => iso.replace(/[-:]/g, '').replace('T', '-').slice(
 export class BackupService {
   private running: Promise<unknown> | null = null
   private restored = false
+  /**
+   * SEC-S3-001: archivos externos que cada usuario eligió en el diálogo nativo de Main (`pickFile`).
+   * Llave: pathKey; valor: ruta real exacta al momento de elegirla. Solo vive en memoria y por usuario:
+   * la interfaz nunca puede aportar una ruta propia. Se olvida al cerrar sesión.
+   */
+  private readonly approvedFiles = new Map<number, Map<string, string>>()
 
   constructor(
     private readonly ctx: ServiceContext,
@@ -310,28 +338,92 @@ export class BackupService {
   // ---------------------------------------------------------------------------
   // Verificar y restaurar
 
-  private sourcePath(source: { backupId: number | null; filePath: string | null }): { path: string; recordedSha: string | null } {
+  /**
+   * SEC-S3-001: abre el diálogo nativo (lo provee Main) y aprueba el archivo elegido para este usuario.
+   * Solo con backups.restore: sin ese permiso no se puede leer ningún archivo fuera del historial.
+   */
+  async pickExternalFile(actorId: number, picker: () => Promise<string | null>): Promise<string | null> {
+    const actor = this.access.require(actorId, 'backups.restore')
+    const picked = await picker()
+    if (!picked) return null
+    if (!isAbsolute(picked)) throw validation('La ruta del archivo debe ser completa')
+    let real: string
+    try {
+      real = realPath(picked)
+    } catch {
+      throw notFound('El archivo')
+    }
+    const files = this.approvedFiles.get(actor.userId) ?? new Map<string, string>()
+    files.delete(pathKey(picked))
+    files.set(pathKey(picked), real)
+    while (files.size > MAX_APPROVED_FILES) files.delete(files.keys().next().value!)
+    this.approvedFiles.set(actor.userId, files)
+    return picked
+  }
+
+  /** Ruta real de un archivo externo aprobado; FORBIDDEN si no salió del diálogo o cambió desde entonces. */
+  private approvedPath(actorId: number, filePath: string): string {
+    if (!isAbsolute(filePath)) throw validation('La ruta del archivo debe ser completa')
+    const approvedReal = this.approvedFiles.get(actorId)?.get(pathKey(filePath))
+    // Se rechaza antes de tocar el disco: no se revela si existen rutas arbitrarias.
+    if (approvedReal === undefined) throw forbidden('Elige el archivo con el botón «Restaurar desde archivo…»')
+    let real: string
+    try {
+      real = realPath(filePath)
+    } catch {
+      throw notFound('El archivo')
+    }
+    // Comparación exacta: si la ruta pedida lleva a otro archivo (enlace o junction cambiados, u otro
+    // nombre en una carpeta que distingue mayúsculas), se rechaza. Se devuelve la misma ruta validada.
+    if (real !== approvedReal) throw forbidden('El archivo cambió desde que lo elegiste; vuelve a elegirlo')
+    return real
+  }
+
+  /**
+   * La ruta es la base en uso, aunque se llegue por otro camino (junction, nombre 8.3, mayúsculas):
+   * se comparan las rutas reales; si alguna no se puede resolver, se compara la forma léxica.
+   */
+  private isActiveDatabase(path: string, dbFile: string): boolean {
+    const canonical = (p: string) => {
+      let full: string
+      try {
+        full = realPath(p)
+      } catch {
+        full = resolve(p)
+      }
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    }
+    return pathKey(path) === pathKey(dbFile) || canonical(path) === canonical(dbFile)
+  }
+
+  /** Olvida los archivos externos aprobados por el usuario (al cerrar sesión). */
+  forgetApprovedFiles(userId: number): void {
+    this.approvedFiles.delete(userId)
+  }
+
+  private sourcePath(actorId: number, source: { backupId: number | null; filePath: string | null }): { path: string; recordedSha: string | null } {
     if (source.backupId !== null) {
       const row = this.ctx.repos.backups.find(source.backupId)
       if (!row) throw notFound('El respaldo')
       if (!existsSync(row.filePath)) throw new AppError('NOT_FOUND', `El archivo ${basename(row.filePath)} ya no existe`)
       return { path: row.filePath, recordedSha: row.sha256 }
     }
-    const path = source.filePath!
-    if (!isAbsolute(path)) throw validation('La ruta del archivo debe ser completa')
-    if (!existsSync(path) || !statSync(path).isFile()) throw notFound('El archivo')
-    return { path: resolve(path), recordedSha: null }
+    const path = this.approvedPath(actorId, source.filePath!)
+    if (!statSync(path).isFile()) throw notFound('El archivo')
+    return { path, recordedSha: null }
   }
 
   /** Revisa un respaldo (del historial o externo) sin modificar nada. */
   async inspect(actorId: number, input: unknown): Promise<BackupInspection> {
     const data = backupSourceSchema.parse(input)
-    this.access.requireAny(actorId, ['backups.create', 'backups.restore'])
-    return this.inspectSource(data)
+    // SEC-S3-001: los archivos externos solo con backups.restore (y aprobados por el diálogo).
+    if (data.filePath !== null) this.access.require(actorId, 'backups.restore')
+    else this.access.requireAny(actorId, ['backups.create', 'backups.restore'])
+    return this.inspectSource(actorId, data)
   }
 
-  private async inspectSource(source: { backupId: number | null; filePath: string | null }): Promise<BackupInspection> {
-    const { path, recordedSha } = this.sourcePath(source)
+  private async inspectSource(actorId: number, source: { backupId: number | null; filePath: string | null }): Promise<BackupInspection> {
+    const { path, recordedSha } = this.sourcePath(actorId, source)
     const info = inspectSqliteFile(path)
     const sha256 = await sha256File(path)
     const current = schemaVersion(this.ctx.handle.sqlite)
@@ -343,7 +435,7 @@ export class BackupService {
     if (Number(info.schemaVersion) > Number(current)) {
       problems.push('El respaldo es de una versión más nueva del sistema: actualiza la aplicación antes de restaurarlo')
     }
-    if (this.env.dbFile && resolve(path) === resolve(this.env.dbFile)) problems.push('Es la base de datos en uso')
+    if (this.env.dbFile && this.isActiveDatabase(path, this.env.dbFile)) problems.push('Es la base de datos en uso')
     return {
       filePath: path,
       fileName: basename(path),
@@ -374,7 +466,7 @@ export class BackupService {
     if (!dbFile) throw new AppError('CONFLICT', 'La base en uso no es un archivo: no se puede restaurar')
     if (this.running) throw new AppError('CONFLICT', 'Hay un respaldo en curso; espera a que termine')
 
-    const inspection = await this.inspectSource(data)
+    const inspection = await this.inspectSource(actor.userId, data)
     if (!inspection.restorable) throw new AppError('CONFLICT', inspection.problems.join('. '))
 
     // 1) Respaldo del estado actual: si algo sale mal, de aquí se recupera.
@@ -405,10 +497,17 @@ export class BackupService {
       removeIfExists(`${dbFile}-shm`)
       retryFs(() => renameSync(staging, dbFile))
     } catch (error) {
-      removeIfExists(staging)
+      // BE-S3-002: la conexión ya está cerrada y no se reabre aquí (en Windows podría quedar otro handle
+      // sobre el archivo). `isRestored()` sigue en true: backups.ipc.ts reinicia la app, que vuelve a abrir
+      // la base anterior (intacta: el WAL se volcó al cerrar) y verifica su integridad al arrancar.
+      try {
+        removeIfExists(staging)
+      } catch {
+        // Un staging bloqueado se reemplaza en la siguiente restauración.
+      }
       throw new AppError(
         'BACKUP_FAILED',
-        `No se pudo reemplazar la base de datos (${error instanceof Error ? error.message : String(error)}). La base actual no cambió; reinicia la aplicación.`
+        `No se pudo reemplazar la base de datos (${error instanceof Error ? error.message : String(error)}). La base actual no cambió; la aplicación se reiniciará.`
       )
     }
 
