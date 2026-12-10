@@ -1,0 +1,11 @@
+node_modules/
+out/
+dist/
+coverage/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+.env.*
+*.tsbuildinfo
+_audit_export/

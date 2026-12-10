@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+/* Tokens al estilo shadcn/ui. Fuentes del sistema: la app funciona sin Internet. */
+@theme {
+  --font-sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+
+  --color-background: oklch(0.985 0.002 247);
+  --color-foreground: oklch(0.21 0.02 265);
+  --color-card: oklch(1 0 0);
+  --color-muted: oklch(0.967 0.003 265);
+  --color-muted-foreground: oklch(0.55 0.02 265);
+  --color-border: oklch(0.92 0.004 265);
+  --color-input: oklch(0.88 0.006 265);
+  --color-ring: oklch(0.55 0.17 255);
+  --color-primary: oklch(0.48 0.17 255);
+  --color-primary-foreground: oklch(0.985 0 0);
+  --color-secondary: oklch(0.95 0.01 255);
+  --color-secondary-foreground: oklch(0.3 0.05 255);
+  --color-destructive: oklch(0.55 0.21 27);
+  --color-destructive-foreground: oklch(0.985 0 0);
+  --color-success: oklch(0.55 0.14 150);
+  --color-warning: oklch(0.7 0.15 70);
+
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  input[type='number']::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+  }
+}

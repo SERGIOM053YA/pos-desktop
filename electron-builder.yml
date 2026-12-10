@@ -1,0 +1,29 @@
+appId: mx.posdesktop.app
+productName: POS Desktop
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+extraResources:
+  - from: electron/database/migrations
+    to: migrations
+asar: true
+asarUnpack:
+  - '**/*.node'
+# better-sqlite3 13 y @node-rs/argon2 usan Node-API con binarios precompilados:
+# funcionan en Node y en Electron sin recompilar, por eso no se ejecuta node-gyp.
+npmRebuild: false
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: POS-Desktop-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: POS Desktop

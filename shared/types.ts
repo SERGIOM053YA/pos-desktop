@@ -1,0 +1,359 @@
+import type { PermissionKey, RoleKey } from './permissions'
+import type { BaseUnit } from './units'
+
+/** Objetos que cruzan el IPC. Importes en centavos; cantidades en unidad base. */
+
+export interface SessionInfo {
+  userId: number
+  username: string
+  fullName: string
+  roleKey: RoleKey
+  roleName: string
+  permissions: PermissionKey[]
+  mustChangePassword: boolean
+  idleTimeoutMinutes: number
+  /** Zona horaria IANA del negocio (settings `app.timezone`), para mostrar fechas (FE-006). */
+  timezone: string
+}
+
+export interface SetupResult {
+  username: string
+  /** Se muestra una sola vez; solo se guarda su hash. */
+  recoveryCode: string
+}
+
+export interface UserDto {
+  id: number
+  username: string
+  fullName: string
+  roleKey: RoleKey
+  roleName: string
+  isActive: boolean
+  mustChangePassword: boolean
+  lockedUntil: string | null
+  lastLoginAt: string | null
+  createdAt: string
+}
+
+export interface PermissionDto {
+  key: PermissionKey
+  module: string
+  description: string
+  superadminOnly: boolean
+}
+
+export interface RoleDto {
+  id: number
+  key: RoleKey
+  name: string
+  permissions: PermissionKey[]
+  editable: boolean
+}
+
+export interface UnitDto {
+  id: number
+  code: string
+  name: string
+  baseUnit: BaseUnit
+  factor: number
+}
+
+export interface CategoryDto {
+  id: number
+  name: string
+  isActive: boolean
+}
+
+export interface BarcodeDto {
+  id: number
+  code: string
+  type: 'EAN13' | 'UPCA' | 'CODE128' | 'INTERNAL'
+  isPrimary: boolean
+}
+
+export interface ProductDto {
+  id: number
+  internalCode: string
+  name: string
+  description: string | null
+  categoryId: number | null
+  categoryName: string | null
+  unitId: number
+  unitCode: string
+  unitName: string
+  baseUnit: BaseUnit
+  factor: number
+  purchasePriceRef: number
+  wholesalePrice: number | null
+  salePrice: number
+  minStock: number
+  isPerishable: boolean
+  isActive: boolean
+  /** Suma de qty_available de lotes activos, en unidad base. */
+  stock: number
+  primaryBarcode: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ProductDetailDto extends ProductDto {
+  barcodes: BarcodeDto[]
+  hasMovements: boolean
+}
+
+export interface ProductSearchResult {
+  items: ProductDto[]
+  total: number
+}
+
+export interface BatchDto {
+  id: number
+  productId: number
+  lotNumber: string | null
+  qtyReceived: number
+  qtyAvailable: number
+  unitCost: number
+  receivedAt: string
+  expiresAt: string | null
+  status: 'active' | 'depleted' | 'written_off'
+  isExpired: boolean
+}
+
+export interface ReceiptResult {
+  receiptId: number
+  folio: string
+  batchIds: number[]
+}
+
+export interface ReceiptDto {
+  id: number
+  folio: string
+  supplierName: string | null
+  notes: string | null
+  userName: string
+  receivedAt: string
+  itemCount: number
+}
+
+export interface MovementDto {
+  id: number
+  productId: number
+  productName: string
+  batchId: number | null
+  lotNumber: string | null
+  type: 'receipt' | 'sale' | 'cancel' | 'refund' | 'adjust_in' | 'adjust_out' | 'waste'
+  qtyDelta: number
+  reason: string | null
+  refTable: string | null
+  refId: number | null
+  userName: string
+  createdAt: string
+  factor: number
+  baseUnit: BaseUnit
+}
+
+export interface AlertBatchDto {
+  batchId: number
+  productId: number
+  productName: string
+  lotNumber: string | null
+  qtyAvailable: number
+  expiresAt: string | null
+  factor: number
+  baseUnit: BaseUnit
+  daysToExpire: number | null
+}
+
+export interface LowStockDto {
+  productId: number
+  productName: string
+  internalCode: string
+  stock: number
+  minStock: number
+  factor: number
+  baseUnit: BaseUnit
+}
+
+export interface InventoryAlerts {
+  today: string
+  expiryAlertDays: number
+  lowStock: LowStockDto[]
+  expiringSoon: AlertBatchDto[]
+  expired: AlertBatchDto[]
+  depleted: AlertBatchDto[]
+}
+
+// ---------------------------------------------------------------------------
+// Ventas, pagos y caja (Sprint 2)
+
+export type SaleStatus = 'held' | 'completed' | 'cancelled' | 'partially_refunded' | 'refunded'
+export type PriceType = 'retail' | 'wholesale'
+export type PaymentStatus = 'confirmed' | 'pending' | 'rejected'
+
+export interface SaleLineDto {
+  id: number
+  productId: number
+  productName: string
+  qty: number
+  factor: number
+  baseUnit: BaseUnit
+  unitPrice: number
+  priceType: PriceType
+  /** Descuento total de la línea (propio + parte del descuento de venta). */
+  discountAmount: number
+  lineTotal: number
+  qtyRefunded: number
+}
+
+export interface PaymentDto {
+  id: number
+  saleId: number
+  saleFolio: string | null
+  method: 'cash' | 'transfer'
+  amount: number
+  receivedAmount: number | null
+  changeAmount: number | null
+  bankReference: string | null
+  transferAt: string | null
+  status: PaymentStatus
+  registeredByName: string
+  verifiedByName: string | null
+  verifiedAt: string | null
+  createdAt: string
+}
+
+export interface SaleSummaryDto {
+  id: number
+  folio: string | null
+  status: SaleStatus
+  cashRegisterId: number
+  userId: number
+  userName: string
+  subtotal: number
+  discountTotal: number
+  total: number
+  /** Suma de pagos no rechazados (confirmados + pendientes). */
+  paid: number
+  /** Suma de pagos confirmados. */
+  collected: number
+  /** Total − pagos no rechazados. Mayor que cero tras una transferencia rechazada. */
+  balanceDue: number
+  hasPendingTransfer: boolean
+  itemCount: number
+  createdAt: string
+  completedAt: string | null
+}
+
+export interface SaleDto extends SaleSummaryDto {
+  authorizedByName: string | null
+  lines: SaleLineDto[]
+  payments: PaymentDto[]
+}
+
+/** Línea de un carrito apartado, lista para volver al punto de venta. */
+export interface HeldLineDto {
+  productId: number
+  productName: string
+  qty: number
+  factor: number
+  baseUnit: BaseUnit
+  priceType: PriceType
+  discountAmount: number
+}
+
+export interface HeldSaleDto {
+  id: number
+  userName: string
+  createdAt: string
+  total: number
+  itemCount: number
+  saleDiscount: number
+  lines: HeldLineDto[]
+}
+
+export interface CompleteSaleResult {
+  sale: SaleDto
+  /** Cambio a entregar en efectivo. */
+  change: number
+}
+
+export interface CashRegisterDto {
+  id: number
+  status: 'open' | 'closed'
+  openedById: number
+  openedByName: string
+  openedAt: string
+  openingAmount: number
+  openingNotes: string | null
+  closedByName: string | null
+  closedAt: string | null
+  expectedCash: number | null
+  countedCash: number | null
+  difference: number | null
+  confirmedTransfers: number | null
+  totalSales: number | null
+  closingNotes: string | null
+}
+
+export interface CashMovementDto {
+  id: number
+  cashRegisterId: number
+  type: 'in' | 'out'
+  amount: number
+  reason: string
+  userName: string
+  createdAt: string
+}
+
+export interface CashSummaryDto {
+  register: CashRegisterDto
+  /** Efectivo cobrado: recibido menos cambio, de ventas vigentes. */
+  cashSales: number
+  movementsIn: number
+  movementsOut: number
+  cashRefunds: number
+  /** Fondo + efectivo cobrado + entradas − salidas − devoluciones en efectivo (RF-011). */
+  expectedCash: number
+  confirmedTransfers: number
+  pendingTransfers: number
+  pendingTransferCount: number
+  salesCount: number
+  salesTotal: number
+  heldCount: number
+  balanceDueCount: number
+  /** Motivos que impiden cerrar la caja (RN-022). Vacío = se puede cerrar. */
+  blockers: string[]
+  movements: CashMovementDto[]
+}
+
+export interface TicketLine {
+  name: string
+  qtyText: string
+  unitPriceText: string
+  priceType: PriceType
+  discount: number
+  total: number
+}
+
+export interface TicketData {
+  widthMm: 58 | 80
+  business: { name: string; address: string; phone: string; taxId: string; footer: string }
+  folio: string
+  dateText: string
+  cashier: string
+  lines: TicketLine[]
+  subtotal: number
+  discountTotal: number
+  total: number
+  payments: Array<{ label: string; amount: number; detail: string | null }>
+  cashReceived: number | null
+  change: number
+  balanceDue: number
+  isReprint: boolean
+  status: SaleStatus
+}
+
+export interface PrinterDto {
+  name: string
+  displayName: string
+}
