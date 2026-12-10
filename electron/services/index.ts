@@ -4,6 +4,7 @@ import type { DatabaseHandle } from '../database/connection'
 import type { Clock } from '../lib/time'
 import { AccessService } from './access.service'
 import { AuditService } from './audit.service'
+import { AuditViewService } from './audit-view.service'
 import { AuthService } from './auth.service'
 import { BackupService, type BackupEnvironment } from './backup.service'
 import { CashService } from './cash.service'
@@ -15,6 +16,7 @@ import { PaymentService } from './payment.service'
 import { PricingService } from './pricing.service'
 import { ProductService } from './product.service'
 import { RefundService } from './refund.service'
+import { ReportService } from './report.service'
 import { SalesService } from './sales.service'
 import { SettingsService } from './settings.service'
 import { TicketService } from './ticket.service'
@@ -37,6 +39,8 @@ export interface Services {
   refunds: RefundService
   tickets: TicketService
   backups: BackupService
+  reports: ReportService
+  auditView: AuditViewService
 }
 
 /** Sin entorno (pruebas): base en memoria y respaldos en Documentos\POS Desktop\Respaldos del usuario. */
@@ -80,6 +84,8 @@ export function createServices(
     sales,
     refunds,
     tickets: new TicketService(access, audit, settings, sales),
-    backups: new BackupService(ctx, access, audit, settings, backupEnv)
+    backups: new BackupService(ctx, access, audit, settings, backupEnv),
+    reports: new ReportService(ctx, access, settings, ctx.repos.reports),
+    auditView: new AuditViewService(access, audit, settings, ctx.repos.auditQuery)
   }
 }

@@ -43,6 +43,8 @@ export interface SystemActions {
   pickBackupFile(): Promise<string | null>
   /** Reinicia la aplicación tras restaurar (se llama después de responder). */
   restartAfterRestore(): void
+  /** Diálogo «Guardar como» y escritura del archivo; devuelve la ruta o null si se canceló. */
+  saveTextFile?(suggestedName: string, content: string): Promise<string | null>
 }
 
 /** Convierte cualquier error en un resultado uniforme sin filtrar detalles internos. */

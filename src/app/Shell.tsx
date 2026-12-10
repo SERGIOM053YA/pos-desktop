@@ -1,16 +1,18 @@
 import { useState, type ComponentType } from 'react'
-import { Boxes, DatabaseBackup, FolderTree, KeyRound, Landmark, LayoutDashboard, LogOut, Package, PackagePlus, ReceiptText, Settings, ShieldCheck, ShoppingCart, Users, Wallet } from 'lucide-react'
+import { BarChart3, Boxes, DatabaseBackup, FileSearch, FolderTree, KeyRound, Landmark, LayoutDashboard, LogOut, Package, PackagePlus, ReceiptText, Settings, ShieldCheck, ShoppingCart, Users, Wallet } from 'lucide-react'
 import type { PermissionKey } from '@shared/permissions'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
+import { AuditPage } from '@/pages/audit/AuditPage'
 import { BackupsPage } from '@/pages/backups/BackupsPage'
 import { CashPage } from '@/pages/cash/CashPage'
 import { TransfersPage } from '@/pages/cash/TransfersPage'
 import { CategoriesPage } from '@/pages/catalog/CategoriesPage'
 import { ProductsPage } from '@/pages/catalog/ProductsPage'
+import { ReportsPage } from '@/pages/reports/ReportsPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { InventoryPage } from '@/pages/inventory/InventoryPage'
 import { StockReceiptPage } from '@/pages/inventory/StockReceiptPage'
@@ -27,7 +29,7 @@ export type PageId =
   | 'sales'
   | 'cash'
   | 'transfers'
-  | 'products' | 'categories' | 'inventory' | 'receipt' | 'users' | 'roles' | 'settings' | 'backups'
+  | 'products' | 'categories' | 'inventory' | 'receipt' | 'users' | 'roles' | 'settings' | 'backups' | 'reports' | 'audit'
 
 export interface PageProps {
   navigate: (page: PageId) => void
@@ -47,6 +49,7 @@ const NAV: NavItem[] = [
   { id: 'pos', label: 'Punto de venta', icon: ShoppingCart, anyOf: ['sales.create'], component: PosPage },
   { id: 'sales', label: 'Ventas', icon: ReceiptText, anyOf: ['sales.create', 'reports.global', 'reports.own'], component: SalesPage },
   { id: 'cash', label: 'Caja', icon: Wallet, anyOf: ['cash.open', 'cash.movements', 'reports.global'], component: CashPage },
+  { id: 'reports', label: 'Reportes', icon: BarChart3, anyOf: ['reports.global', 'reports.own'], component: ReportsPage },
   { id: 'transfers', label: 'Transferencias', icon: Landmark, anyOf: ['payments.verify'], component: TransfersPage },
   { id: 'products', label: 'Productos', icon: Package, anyOf: ['products.view'], component: ProductsPage },
   { id: 'categories', label: 'Categorías', icon: FolderTree, anyOf: ['categories.manage'], component: CategoriesPage },
@@ -55,7 +58,8 @@ const NAV: NavItem[] = [
   { id: 'users', label: 'Usuarios', icon: Users, anyOf: ['users.view'], component: UsersPage },
   { id: 'roles', label: 'Roles y permisos', icon: ShieldCheck, anyOf: ['roles.manage'], component: RolesPage },
   { id: 'settings', label: 'Configuración', icon: Settings, anyOf: ['settings.manage'], component: SettingsPage },
-  { id: 'backups', label: 'Respaldos', icon: DatabaseBackup, anyOf: ['backups.create', 'backups.restore'], component: BackupsPage }
+  { id: 'backups', label: 'Respaldos', icon: DatabaseBackup, anyOf: ['backups.create', 'backups.restore'], component: BackupsPage },
+  { id: 'audit', label: 'Auditoría', icon: FileSearch, anyOf: ['audit.view'], component: AuditPage }
 ]
 
 /** Layout con menú según permisos. Ocultar opciones es comodidad: Main verifica cada acción. */

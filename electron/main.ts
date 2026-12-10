@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, session as electronSession, type OpenDialogOptions } from 'electron'
+import { writeFileSync } from 'node:fs'
+import { app, BrowserWindow, dialog, ipcMain, Menu, session as electronSession, type OpenDialogOptions, type SaveDialogOptions } from 'electron'
 import { openDatabase, runMigrations, schemaVersion, type DatabaseHandle } from './database/connection'
 import { seedDatabase } from './database/seed'
 import { bootstrap } from './bootstrap'
@@ -81,6 +82,17 @@ function start(): void {
           }
           const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
           return picked.canceled ? null : (picked.filePaths[0] ?? null)
+        },
+        saveTextFile: async (suggestedName, content) => {
+          const options: SaveDialogOptions = {
+            title: 'Guardar reporte',
+            defaultPath: join(app.getPath('documents'), suggestedName),
+            filters: [{ name: 'CSV (Excel)', extensions: ['csv'] }]
+          }
+          const picked = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)
+          if (picked.canceled || !picked.filePath) return null
+          writeFileSync(picked.filePath, content, 'utf8')
+          return picked.filePath
         },
         restartAfterRestore: () => {
           // Se espera a que la respuesta IPC llegue a la ventana antes de reiniciar.

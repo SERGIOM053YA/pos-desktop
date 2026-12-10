@@ -1,10 +1,12 @@
 import type { DatabaseHandle } from '../database/connection'
+import { AuditQueryRepository } from '../database/repositories/audit-query.repository'
 import { BackupRepository } from '../database/repositories/backup.repository'
 import { CashRepository } from '../database/repositories/cash.repository'
 import { CatalogRepository } from '../database/repositories/catalog.repository'
 import { InventoryRepository } from '../database/repositories/inventory.repository'
 import { ProductRepository } from '../database/repositories/product.repository'
 import { RefundRepository } from '../database/repositories/refund.repository'
+import { ReportRepository } from '../database/repositories/report.repository'
 import { RoleRepository } from '../database/repositories/role.repository'
 import { SaleRepository } from '../database/repositories/sale.repository'
 import { AuditRepository, SequenceRepository, SettingsRepository } from '../database/repositories/system.repository'
@@ -23,6 +25,8 @@ export interface Repositories {
   cash: CashRepository
   audit: AuditRepository
   backups: BackupRepository
+  reports: ReportRepository
+  auditQuery: AuditQueryRepository
   settings: SettingsRepository
   sequences: SequenceRepository
 }
@@ -48,6 +52,8 @@ export function createRepositories(handle: DatabaseHandle): Repositories {
     cash: new CashRepository(db, sqlite),
     audit: new AuditRepository(db),
     backups: new BackupRepository(db, sqlite),
+    reports: new ReportRepository(sqlite),
+    auditQuery: new AuditQueryRepository(sqlite),
     settings: new SettingsRepository(db),
     sequences: new SequenceRepository(db)
   }

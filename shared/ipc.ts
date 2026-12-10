@@ -5,10 +5,14 @@ import type { CashMovementInput, CloseRegisterInput, OpenRegisterInput } from '.
 import type { CollectBalanceInput, CompleteSaleInput, HoldSaleInput, VerifyTransferInput } from './schemas/sale.schema'
 import type { CancelSaleInput, RefundSaleInput } from './schemas/refund.schema'
 import type { BackupSourceInput, RestoreBackupInput } from './schemas/backup.schema'
+import type { AuditQueryInput, SalesReportInput, SaveCsvInput } from './schemas/report.schema'
 import type { ProductCreateInput, ProductSearchInput, ProductUpdateInput } from './schemas/product.schema'
 import type { ChangePasswordInput, LoginInput, RecoverInput, SetupInput } from './schemas/auth.schema'
 import type { CreateUserInput, SetRolePermissionsInput, UpdateUserInput } from './schemas/user.schema'
 import type {
+  AuditFilterOptions,
+  AuditPage,
+  SalesReportDto,
   BackupDto,
   BackupInspection,
   BackupStatus,
@@ -122,7 +126,9 @@ export const IPC = {
     inspect: 'backups:inspect',
     pickFile: 'backups:pick-file',
     restore: 'backups:restore'
-  }
+  },
+  reports: { sales: 'reports:sales', saveCsv: 'reports:save-csv' },
+  audit: { list: 'audit:list', filters: 'audit:filters' }
 } as const
 
 type R<T> = Promise<Result<T>>
@@ -220,5 +226,14 @@ export interface PosApi {
     inspect(input: BackupSourceInput): R<BackupInspection>
     pickFile(): R<string | null>
     restore(input: RestoreBackupInput): R<RestoreResult>
+  }
+  reports: {
+    sales(input: SalesReportInput): R<SalesReportDto>
+    /** Abre «Guardar como»; devuelve la ruta guardada o null si se canceló. */
+    saveCsv(input: SaveCsvInput): R<string | null>
+  }
+  audit: {
+    list(input?: AuditQueryInput): R<AuditPage>
+    filters(): R<AuditFilterOptions>
   }
 }

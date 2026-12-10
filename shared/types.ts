@@ -448,3 +448,102 @@ export interface RestoreResult {
   preRestore: BackupDto
   restartRequired: true
 }
+
+// ---------------------------------------------------------------------------
+// Reportes y auditoría (Sprint 3, RF-012, RF-013)
+
+/** Cifras de un grupo (día, cajero, producto). Importes en centavos. */
+export interface ReportFigures {
+  salesCount: number
+  /** Total cobrado de ventas vigentes (sin canceladas), ya con descuentos. */
+  gross: number
+  discounts: number
+  /** Devoluciones registradas en el periodo. */
+  refunds: number
+  /** gross − refunds. */
+  net: number
+  /** Costo real de lotes consumidos − costo de lo que regresó a inventario. */
+  cost: number
+  /** net − cost. */
+  profit: number
+}
+
+export interface ReportDayRow extends ReportFigures {
+  day: string
+}
+
+export interface ReportCashierRow extends ReportFigures {
+  userId: number
+  userName: string
+}
+
+export interface ReportProductRow {
+  productId: number
+  productName: string
+  factor: number
+  baseUnit: BaseUnit
+  /** Cantidad vendida neta (vendida − devuelta), en unidad base. */
+  qty: number
+  net: number
+  cost: number
+  profit: number
+}
+
+export interface ReportPaymentRow {
+  method: 'cash' | 'transfer'
+  confirmed: number
+  pending: number
+  refunds: number
+}
+
+export interface ReportRegisterRow {
+  id: number
+  openedAt: string
+  closedAt: string | null
+  openedByName: string
+  closedByName: string | null
+  expectedCash: number | null
+  countedCash: number | null
+  difference: number | null
+  totalSales: number | null
+}
+
+export interface SalesReportDto {
+  from: string
+  to: string
+  timezone: string
+  /** null = todos los cajeros. */
+  userId: number | null
+  userName: string | null
+  totals: ReportFigures & { cancelledCount: number; cancelledTotal: number; wasteCost: number }
+  byDay: ReportDayRow[]
+  byCashier: ReportCashierRow[]
+  topProducts: ReportProductRow[]
+  byPayment: ReportPaymentRow[]
+  registers: ReportRegisterRow[]
+}
+
+export interface AuditEntryDto {
+  id: number
+  createdAt: string
+  userId: number | null
+  userName: string | null
+  authorizedByName: string | null
+  action: string
+  module: string
+  entity: string
+  entityId: number | null
+  oldData: unknown
+  newData: unknown
+  reason: string | null
+}
+
+export interface AuditPage {
+  items: AuditEntryDto[]
+  total: number
+}
+
+export interface AuditFilterOptions {
+  users: Array<{ id: number; name: string }>
+  modules: string[]
+}

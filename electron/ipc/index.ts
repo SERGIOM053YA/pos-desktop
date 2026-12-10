@@ -4,6 +4,7 @@ import { backupHandlers } from './backups.ipc'
 import { catalogHandlers } from './catalog.ipc'
 import { createInvoker, type HandlerDef, type IpcDeps } from './handler'
 import { inventoryHandlers } from './inventory.ipc'
+import { reportHandlers } from './reports.ipc'
 import { salesHandlers } from './sales.ipc'
 import { userHandlers } from './users.ipc'
 
@@ -14,7 +15,8 @@ export function allHandlers(deps: IpcDeps): HandlerDef[] {
     ...catalogHandlers(deps),
     ...inventoryHandlers(deps),
     ...salesHandlers(deps),
-    ...backupHandlers(deps)
+    ...backupHandlers(deps),
+    ...reportHandlers(deps)
   ]
 }
 
