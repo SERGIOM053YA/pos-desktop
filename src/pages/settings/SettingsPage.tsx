@@ -120,7 +120,7 @@ export function SettingsPage(_props: PageProps) {
         </div>
       </Card>
       <Card>
-        <CardHeader title="Respaldos" description="Se habilitan en el sprint de respaldos (VACUUM INTO + integrity_check)." />
+        <CardHeader title="Respaldos" description="Copia verificada al cerrar la aplicación y bajo demanda (menú Respaldos). Usa una ruta completa; de preferencia otra unidad o una USB." />
         <div className="grid grid-cols-2 gap-4 p-5">
           <Field label="Carpeta" hint="Vacío: Documentos\POS Desktop\Respaldos">
             <Input value={draft['backups.directory'] ?? ''} onChange={(e) => setDraft({ ...draft, 'backups.directory': e.target.value.trim() ? e.target.value : null })} />

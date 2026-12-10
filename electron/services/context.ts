@@ -1,4 +1,5 @@
 import type { DatabaseHandle } from '../database/connection'
+import { BackupRepository } from '../database/repositories/backup.repository'
 import { CashRepository } from '../database/repositories/cash.repository'
 import { CatalogRepository } from '../database/repositories/catalog.repository'
 import { InventoryRepository } from '../database/repositories/inventory.repository'
@@ -21,6 +22,7 @@ export interface Repositories {
   refunds: RefundRepository
   cash: CashRepository
   audit: AuditRepository
+  backups: BackupRepository
   settings: SettingsRepository
   sequences: SequenceRepository
 }
@@ -45,6 +47,7 @@ export function createRepositories(handle: DatabaseHandle): Repositories {
     refunds: new RefundRepository(db, sqlite),
     cash: new CashRepository(db, sqlite),
     audit: new AuditRepository(db),
+    backups: new BackupRepository(db, sqlite),
     settings: new SettingsRepository(db),
     sequences: new SequenceRepository(db)
   }

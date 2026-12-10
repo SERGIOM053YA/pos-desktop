@@ -21,6 +21,7 @@ export const ERROR_CODES = [
   'NO_OPEN_REGISTER',
   'AUTHORIZATION_REQUIRED',
   'PRINT_FAILED',
+  'BACKUP_FAILED',
   'INTERNAL'
 ] as const
 

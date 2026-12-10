@@ -4,10 +4,15 @@ import type { AdjustmentInput, StockReceiptInput } from './schemas/inventory.sch
 import type { CashMovementInput, CloseRegisterInput, OpenRegisterInput } from './schemas/cash.schema'
 import type { CollectBalanceInput, CompleteSaleInput, HoldSaleInput, VerifyTransferInput } from './schemas/sale.schema'
 import type { CancelSaleInput, RefundSaleInput } from './schemas/refund.schema'
+import type { BackupSourceInput, RestoreBackupInput } from './schemas/backup.schema'
 import type { ProductCreateInput, ProductSearchInput, ProductUpdateInput } from './schemas/product.schema'
 import type { ChangePasswordInput, LoginInput, RecoverInput, SetupInput } from './schemas/auth.schema'
 import type { CreateUserInput, SetRolePermissionsInput, UpdateUserInput } from './schemas/user.schema'
 import type {
+  BackupDto,
+  BackupInspection,
+  BackupStatus,
+  RestoreResult,
   BatchDto,
   CashMovementDto,
   CashRegisterDto,
@@ -109,7 +114,15 @@ export const IPC = {
     refunds: 'sales:refunds'
   },
   payments: { pending: 'payments:pending', verify: 'payments:verify' },
-  tickets: { preview: 'tickets:preview', print: 'tickets:print', printers: 'tickets:printers' }
+  tickets: { preview: 'tickets:preview', print: 'tickets:print', printers: 'tickets:printers' },
+  backups: {
+    status: 'backups:status',
+    list: 'backups:list',
+    create: 'backups:create',
+    inspect: 'backups:inspect',
+    pickFile: 'backups:pick-file',
+    restore: 'backups:restore'
+  }
 } as const
 
 type R<T> = Promise<Result<T>>
@@ -199,5 +212,13 @@ export interface PosApi {
     preview(input: { saleId: number }): R<{ ticket: TicketData; html: string }>
     print(input: { saleId: number; reprint?: boolean }): R<null>
     printers(): R<PrinterDto[]>
+  }
+  backups: {
+    status(): R<BackupStatus>
+    list(): R<BackupDto[]>
+    create(): R<BackupDto>
+    inspect(input: BackupSourceInput): R<BackupInspection>
+    pickFile(): R<string | null>
+    restore(input: RestoreBackupInput): R<RestoreResult>
   }
 }

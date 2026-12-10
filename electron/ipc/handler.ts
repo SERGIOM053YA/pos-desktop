@@ -34,6 +34,15 @@ export interface IpcDeps {
   logger: Logger
   /** Ausente en pruebas: la impresión real solo existe en Electron. */
   printer?: TicketPrinter
+  /** Acciones del sistema que solo existen en Electron (diálogo de archivos, reinicio). */
+  system?: SystemActions
+}
+
+export interface SystemActions {
+  /** Diálogo nativo para elegir un archivo de respaldo; null si se canceló. */
+  pickBackupFile(): Promise<string | null>
+  /** Reinicia la aplicación tras restaurar (se llama después de responder). */
+  restartAfterRestore(): void
 }
 
 /** Convierte cualquier error en un resultado uniforme sin filtrar detalles internos. */

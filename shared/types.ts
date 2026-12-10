@@ -398,3 +398,53 @@ export interface PrinterDto {
   name: string
   displayName: string
 }
+// ---------------------------------------------------------------------------
+// Respaldos (Sprint 3, RF-014)
+
+export type BackupTrigger = 'manual' | 'on_exit' | 'pre_restore'
+
+export interface BackupDto {
+  id: number
+  fileName: string
+  filePath: string
+  trigger: BackupTrigger
+  sizeBytes: number
+  sha256: string
+  schemaVersion: string
+  integrityOk: boolean
+  userName: string | null
+  createdAt: string
+  /** false si la retención ya borró el archivo o alguien lo movió. */
+  exists: boolean
+}
+
+/** Revisión de un archivo de respaldo antes de restaurarlo. */
+export interface BackupInspection {
+  filePath: string
+  fileName: string
+  sizeBytes: number
+  sha256: string
+  schemaVersion: string
+  currentSchemaVersion: string
+  integrityOk: boolean
+  integrity: string[]
+  isPosDatabase: boolean
+  /** Coincide con el hash registrado al crearlo (null si el archivo no está en el historial). */
+  hashMatches: boolean | null
+  /** Ventas confirmadas y última fecha de venta, para que el usuario reconozca el respaldo. */
+  salesCount: number | null
+  lastSaleAt: string | null
+  restorable: boolean
+  problems: string[]
+}
+
+export interface BackupStatus {
+  directory: string
+  retention: number
+  lastBackup: BackupDto | null
+}
+
+export interface RestoreResult {
+  preRestore: BackupDto
+  restartRequired: true
+}

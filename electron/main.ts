@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, session as electronSession } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, session as electronSession, type OpenDialogOptions } from 'electron'
 import { openDatabase, runMigrations, schemaVersion, type DatabaseHandle } from './database/connection'
 import { seedDatabase } from './database/seed'
 import { bootstrap } from './bootstrap'
@@ -7,7 +7,9 @@ import { registerIpc } from './ipc'
 import { createFileLogger } from './lib/logger'
 import { createTicketPrinter } from './printing/ticket-printer'
 import { systemClock } from './lib/time'
-import { createServices } from './services'
+import { createServices, type Services } from './services'
+import type { SystemActions } from './ipc/handler'
+import { runExitBackup } from './services/exit-backup'
 import { createArgon2Hasher } from './services/password'
 import { SessionManager } from './session'
 
@@ -16,6 +18,11 @@ const logger = createFileLogger(join(app.getPath('userData'), 'logs'))
 
 let mainWindow: BrowserWindow | null = null
 let database: DatabaseHandle | null = null
+let appServices: Services | null = null
+let appSession: SessionManager | null = null
+/** El respaldo al cerrar ya se intentó (o no aplica): el siguiente before-quit cierra de verdad. */
+let exitBackupDone = false
+const EXIT_BACKUP_TIMEOUT_MS = 60_000
 
 // Una sola terminal por instalación: una segunda instancia solo enfoca la ventana existente.
 if (!app.requestSingleInstanceLock()) {
@@ -57,10 +64,38 @@ function start(): void {
       app.quit()
     },
     launch: (handle) => {
-      const services = createServices(handle, systemClock, createArgon2Hasher())
+      const services = createServices(handle, systemClock, createArgon2Hasher(), {
+        dbFile,
+        defaultDirectory: join(app.getPath('documents'), 'POS Desktop', 'Respaldos')
+      })
+      appServices = services
       const session = new SessionManager(systemClock, () => services.settings.get('auth.idle_timeout_minutes'))
+      appSession = session
       const printer = createTicketPrinter(() => mainWindow?.webContents ?? null)
-      registerIpc(ipcMain, { services, session, logger, printer }, (event) => mainWindow !== null && event.sender.id === mainWindow.webContents.id)
+      const system: SystemActions = {
+        pickBackupFile: async () => {
+          const options: OpenDialogOptions = {
+            title: 'Elegir respaldo de POS Desktop',
+            properties: ['openFile'],
+            filters: [{ name: 'Respaldo de POS Desktop', extensions: ['sqlite', 'db'] }]
+          }
+          const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
+          return picked.canceled ? null : (picked.filePaths[0] ?? null)
+        },
+        restartAfterRestore: () => {
+          // Se espera a que la respuesta IPC llegue a la ventana antes de reiniciar.
+          setTimeout(() => {
+            database = null
+            app.relaunch()
+            app.exit(0)
+          }, 300)
+        }
+      }
+      registerIpc(
+        ipcMain,
+        { services, session, logger, printer, system },
+        (event) => mainWindow !== null && event.sender.id === mainWindow.webContents.id
+      )
       hardenSessions()
       if (!isDev) Menu.setApplicationMenu(null)
       createWindow()
@@ -144,8 +179,27 @@ app.on('window-all-closed', () => {
   app.quit()
 })
 
-app.on('before-quit', () => {
-  // El respaldo automático al cerrar (RF-014) se agrega en el sprint de respaldos.
+function closeDatabase(): void {
   database?.close()
   database = null
+}
+
+/**
+ * RF-014: respaldo automático al cerrar. Se detiene el cierre, se respalda (con límite de tiempo para no
+ * dejar la app colgada) y después se cierra la base y se vuelve a pedir la salida. Antes del asistente
+ * inicial o tras una restauración no hay nada que respaldar.
+ */
+app.on('before-quit', (event?: { preventDefault(): void }) => {
+  const services = appServices
+  if (exitBackupDone || !services || !database || !services.backups.wantsExitBackup() || !event) {
+    exitBackupDone = true
+    closeDatabase()
+    return
+  }
+  event.preventDefault()
+  exitBackupDone = true
+  void runExitBackup(services.backups, appSession?.peek() ?? null, EXIT_BACKUP_TIMEOUT_MS, logger).finally(() => {
+    closeDatabase()
+    app.quit()
+  })
 })

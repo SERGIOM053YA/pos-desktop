@@ -1,8 +1,11 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { DatabaseHandle } from '../database/connection'
 import type { Clock } from '../lib/time'
 import { AccessService } from './access.service'
 import { AuditService } from './audit.service'
 import { AuthService } from './auth.service'
+import { BackupService, type BackupEnvironment } from './backup.service'
 import { CashService } from './cash.service'
 import { CatalogService } from './catalog.service'
 import { createContext, type ServiceContext } from './context'
@@ -33,10 +36,22 @@ export interface Services {
   sales: SalesService
   refunds: RefundService
   tickets: TicketService
+  backups: BackupService
 }
 
+/** Sin entorno (pruebas): base en memoria y respaldos en Documentos\POS Desktop\Respaldos del usuario. */
+const defaultBackupEnv = (): BackupEnvironment => ({
+  dbFile: null,
+  defaultDirectory: join(homedir(), 'Documents', 'POS Desktop', 'Respaldos')
+})
+
 /** Composición de servicios: un solo lugar donde se conectan las dependencias. */
-export function createServices(handle: DatabaseHandle, clock: Clock, hasher: PasswordHasher): Services {
+export function createServices(
+  handle: DatabaseHandle,
+  clock: Clock,
+  hasher: PasswordHasher,
+  backupEnv: BackupEnvironment = defaultBackupEnv()
+): Services {
   const ctx = createContext(handle, clock, hasher)
   const access = new AccessService(ctx)
   const audit = new AuditService(ctx)
@@ -64,6 +79,7 @@ export function createServices(handle: DatabaseHandle, clock: Clock, hasher: Pas
     payments,
     sales,
     refunds,
-    tickets: new TicketService(access, audit, settings, sales)
+    tickets: new TicketService(access, audit, settings, sales),
+    backups: new BackupService(ctx, access, audit, settings, backupEnv)
   }
 }

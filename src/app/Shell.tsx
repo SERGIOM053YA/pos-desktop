@@ -1,11 +1,12 @@
 import { useState, type ComponentType } from 'react'
-import { Boxes, FolderTree, KeyRound, Landmark, LayoutDashboard, LogOut, Package, PackagePlus, ReceiptText, Settings, ShieldCheck, ShoppingCart, Users, Wallet } from 'lucide-react'
+import { Boxes, DatabaseBackup, FolderTree, KeyRound, Landmark, LayoutDashboard, LogOut, Package, PackagePlus, ReceiptText, Settings, ShieldCheck, ShoppingCart, Users, Wallet } from 'lucide-react'
 import type { PermissionKey } from '@shared/permissions'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
+import { BackupsPage } from '@/pages/backups/BackupsPage'
 import { CashPage } from '@/pages/cash/CashPage'
 import { TransfersPage } from '@/pages/cash/TransfersPage'
 import { CategoriesPage } from '@/pages/catalog/CategoriesPage'
@@ -26,7 +27,7 @@ export type PageId =
   | 'sales'
   | 'cash'
   | 'transfers'
-  | 'products' | 'categories' | 'inventory' | 'receipt' | 'users' | 'roles' | 'settings'
+  | 'products' | 'categories' | 'inventory' | 'receipt' | 'users' | 'roles' | 'settings' | 'backups'
 
 export interface PageProps {
   navigate: (page: PageId) => void
@@ -53,7 +54,8 @@ const NAV: NavItem[] = [
   { id: 'receipt', label: 'Entrada de mercancía', icon: PackagePlus, anyOf: ['inventory.receive'], component: StockReceiptPage },
   { id: 'users', label: 'Usuarios', icon: Users, anyOf: ['users.view'], component: UsersPage },
   { id: 'roles', label: 'Roles y permisos', icon: ShieldCheck, anyOf: ['roles.manage'], component: RolesPage },
-  { id: 'settings', label: 'Configuración', icon: Settings, anyOf: ['settings.manage'], component: SettingsPage }
+  { id: 'settings', label: 'Configuración', icon: Settings, anyOf: ['settings.manage'], component: SettingsPage },
+  { id: 'backups', label: 'Respaldos', icon: DatabaseBackup, anyOf: ['backups.create', 'backups.restore'], component: BackupsPage }
 ]
 
 /** Layout con menú según permisos. Ocultar opciones es comodidad: Main verifica cada acción. */

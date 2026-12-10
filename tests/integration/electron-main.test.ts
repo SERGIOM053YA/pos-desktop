@@ -1,10 +1,12 @@
-import { existsSync, renameSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, renameSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
 import { openDatabase, runMigrations } from '../../electron/database/connection'
 import { seedDatabase } from '../../electron/database/seed'
-import { MIGRATIONS } from '../helpers/test-app'
+import { FixedClock } from '../../electron/lib/time'
+import { createServices } from '../../electron/services'
+import { fastHasher, MIGRATIONS, SUPERADMIN } from '../helpers/test-app'
 import { makeTempDir, openFilesUnder, removeTempDir, withFsRetries } from '../helpers/temp-dir'
 
 /**
@@ -89,6 +91,10 @@ function fakeElectron(userData: string) {
     quit: () => {
       for (const listener of listeners.get('before-quit') ?? []) listener()
     },
+    /** Igual, pero con el evento que Electron pasa (permite detener el cierre). */
+    quitWith: (event: { preventDefault(): void }) => {
+      for (const listener of listeners.get('before-quit') ?? []) listener(event)
+    },
     listenerCount: (event: string) => listeners.get(event)?.length ?? 0,
     setPrintBehavior: (b: FakeWindow['onPrint']) => {
       printBehavior = b
@@ -145,6 +151,32 @@ describe('BE-001 en electron/main.ts', () => {
     // Liberado de verdad: se puede renombrar (lo que haría una restauración de respaldo).
     withFsRetries(() => renameSync(dbFile, `${dbFile}.respaldo`))
     expect(() => fake.quit()).not.toThrow()
+  })
+
+  it('RF-014: después del asistente, before-quit detiene el cierre, respalda y vuelve a pedir la salida', async () => {
+    const file = join(dir, 'pos_database.sqlite')
+    const h = openDatabase(file)
+    runMigrations(h, MIGRATIONS)
+    seedDatabase(h, '2026-12-09T18:00:00.000Z')
+    await createServices(h, new FixedClock('2026-12-09T18:00:00.000Z'), fastHasher).auth.createInitialSuperadmin(SUPERADMIN)
+    h.close()
+
+    const fake = fakeElectron(dir)
+    mockElectron(fake)
+    await import('../../electron/main')
+    await flush()
+    expect(fake.calls.windows).toHaveLength(1)
+    let prevented = 0
+    fake.quitWith({ preventDefault: () => prevented++ })
+    expect(prevented).toBe(1)
+    for (let i = 0; i < 100 && fake.calls.quit === 0; i++) await flush()
+    expect(fake.calls.quit).toBe(1)
+    const backupsDir = join(dir, 'POS Desktop', 'Respaldos')
+    expect(readdirSync(backupsDir).filter((f) => f.endsWith('-on_exit.sqlite'))).toHaveLength(1)
+    // El segundo before-quit (el que pidió app.quit) ya no respalda: solo cierra.
+    fake.quitWith({ preventDefault: () => prevented++ })
+    expect(prevented).toBe(1)
+    expect(openFilesUnder(dir)).toEqual([])
   })
 
   it('con una base dañada muestra el error, cierra la app y NO registra IPC ni abre ventana', async () => {
