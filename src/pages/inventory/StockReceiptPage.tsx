@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { History, PackagePlus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { centsToInput, parseMoney } from '@shared/money'
 import type { ProductDto } from '@shared/types'
@@ -87,7 +87,11 @@ export function StockReceiptPage(_props: PageProps) {
             </Tr>
           </THead>
           <TBody>
-            {lines.length === 0 && <EmptyRow colSpan={6}>Busca o escanea productos para agregarlos.</EmptyRow>}
+            {lines.length === 0 && (
+              <EmptyRow colSpan={6} icon={PackagePlus}>
+                Busca o escanea productos para agregarlos.
+              </EmptyRow>
+            )}
             {lines.map((l) => (
               <Tr key={l.key}>
                 <Td>
@@ -146,7 +150,11 @@ export function StockReceiptPage(_props: PageProps) {
             </Tr>
           </THead>
           <TBody>
-            {receipts.data?.length === 0 && <EmptyRow colSpan={5}>Sin entradas registradas.</EmptyRow>}
+            {receipts.data?.length === 0 && (
+              <EmptyRow colSpan={5} icon={History}>
+                Sin entradas registradas.
+              </EmptyRow>
+            )}
             {receipts.data?.map((r) => (
               <Tr key={r.id}>
                 <Td className="font-mono">{r.folio}</Td>

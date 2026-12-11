@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Ban, Printer, Search, Undo2 } from 'lucide-react'
+import { Ban, Printer, ReceiptText, Search, Undo2 } from 'lucide-react'
 import type { PaymentsInput } from '@shared/schemas'
 import type { SaleDto, SaleSummaryDto } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
@@ -7,7 +7,7 @@ import { useSession } from '@/app/session'
 import { TicketPreview } from '@/components/TicketPreview'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Alert, Badge, Card, EmptyRow, Input, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
+import { Alert, Badge, Card, EmptyRow, Field, FilterBar, Input, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, call, errorMessage } from '@/lib/api'
 import { useLoad } from '@/lib/hooks'
 import { formatDateTime, money, qty } from '@/lib/utils'
@@ -57,21 +57,24 @@ export function SalesPage(_props: PageProps) {
       <PageHeader
         title="Ventas"
         description={can('reports.global') ? 'Todas las ventas de la sesión de caja.' : 'Tus ventas de la sesión de caja.'}
-        actions={
-          <div className="flex items-center gap-2">
-            <form onSubmit={(e) => void findByFolio(e)} className="flex items-center gap-1">
+      />
+      <FilterBar>
+            <form onSubmit={(e) => void findByFolio(e)} className="flex items-end gap-2">
+              <Field label="Folio">
               <Input
                 aria-label="Buscar venta por folio"
                 placeholder="Folio (V-000123)"
                 value={folio}
                 onChange={(e) => setFolio(e.target.value)}
-                className="w-44"
+                className="w-44 tabular-nums"
               />
+              </Field>
               <Button type="submit" variant="outline" disabled={!folio.trim()}>
                 <Search /> Buscar
               </Button>
             </form>
             {(registers.data?.length ?? 0) > 0 && (
+              <Field label="Sesión de caja" className="ml-auto">
               <Select value={registerId ?? ''} onChange={(e) => setRegisterId(e.target.value ? Number(e.target.value) : null)} className="w-72">
                 <option value="">Caja abierta</option>
                 {registers.data!.map((r) => (
@@ -80,10 +83,9 @@ export function SalesPage(_props: PageProps) {
                   </option>
                 ))}
               </Select>
+              </Field>
             )}
-          </div>
-        }
-      />
+      </FilterBar>
       {findError && <Alert>{findError}</Alert>}
       {sales.error && <Alert>{sales.error}</Alert>}
       <Card>
@@ -100,7 +102,11 @@ export function SalesPage(_props: PageProps) {
             </Tr>
           </THead>
           <TBody>
-            {sales.data?.length === 0 && <EmptyRow colSpan={7}>Sin ventas en esta sesión de caja.</EmptyRow>}
+            {sales.data?.length === 0 && (
+              <EmptyRow colSpan={7} icon={ReceiptText}>
+                Sin ventas en esta sesión de caja.
+              </EmptyRow>
+            )}
             {sales.data?.map((s) => (
               <Tr key={s.id}>
                 <Td className="font-medium">{s.folio}</Td>

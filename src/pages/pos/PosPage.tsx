@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Ban, Hand, ListRestart, Percent, ShoppingCart, Trash2, Wallet } from 'lucide-react'
+import { Ban, Banknote, Hand, ListRestart, Percent, ScanBarcode, ShoppingCart, Trash2, Wallet } from 'lucide-react'
 import type { DiscountSpec } from '@shared/pricing'
 import type { PaymentsInput } from '@shared/schemas'
 import type { HeldSaleDto, ProductDto } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
+import { useCashStatus } from '@/app/cash-status'
 import { useSession } from '@/app/session'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ProductPicker } from '@/components/ProductPicker'
 import { Button } from '@/components/ui/button'
-import { Alert, Badge, Card, EmptyRow, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
+import { Alert, Badge, Card, Kbd, LoadingState, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, ApiError, call, errorMessage } from '@/lib/api'
 import { useLoad } from '@/lib/hooks'
 import { cn, formatDateTime, money, qty } from '@/lib/utils'
 import { addToCart, computeTotals, isWeighted, newKey, qtyInCart, toLines, unitPriceOf, type CartItem } from './cart'
 import { AuthorizationDialog, DiscountDialog, HeldSalesDialog, QuantityDialog, SaleDoneDialog } from './dialogs'
 import { PaymentDialog } from './PaymentDialog'
+import { QuickCatalog } from './QuickCatalog'
 import { clearCartAction, resolvePosShortcut } from './shortcuts'
 
 type DoneInfo = { saleId: number; folio: string; total: number; change: number; pending: boolean }
@@ -29,6 +31,11 @@ export function PosPage({ navigate }: PageProps) {
   const register = useLoad(() => call(api().cash.current()), [])
   const [items, setItems] = useState<CartItem[]>([])
   const [selected, setSelected] = useState(0)
+  // La línea seleccionada (la última agregada o la elegida con ↑↓) siempre queda a la vista en el carrito.
+  const cartScroll = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    cartScroll.current?.querySelector<HTMLElement>('tr[data-selected]')?.scrollIntoView?.({ block: 'nearest' })
+  }, [selected, items.length])
   const [saleDiscount, setSaleDiscount] = useState<DiscountSpec | null>(null)
   const [heldSaleId, setHeldSaleId] = useState<number | null>(null)
 
@@ -44,6 +51,28 @@ export function PosPage({ navigate }: PageProps) {
   const [done, setDone] = useState<DoneInfo | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const scanRef = useRef<HTMLInputElement>(null)
+  const [heldCount, setHeldCount] = useState(0)
+  const cashStatus = useCashStatus()
+  /** Sube tras cada venta, apartado o retoma para que el catálogo rápido traiga existencias frescas. */
+  const [catalogVersion, setCatalogVersion] = useState(0)
+
+  // El indicador de caja del Shell reutiliza esta consulta en lugar de repetirla.
+  useEffect(() => {
+    if (register.loading) return
+    cashStatus.report(register.error ? 'error' : (register.data ?? null))
+  }, [register.loading, register.data, register.error, cashStatus])
+
+  // Contador de ventas en espera: se consulta al montar y tras apartar, retomar o cerrar la lista.
+  const loadHeldCount = useCallback(async () => {
+    try {
+      setHeldCount((await call(api().sales.held()))?.length ?? 0)
+    } catch {
+      setHeldCount(0)
+    }
+  }, [])
+  useEffect(() => {
+    if (register.data) void loadHeldCount()
+  }, [register.data, loadHeldCount])
 
   const totals = useMemo(() => computeTotals(items, saleDiscount), [items, saleDiscount])
   const total = totals.priced?.total ?? 0
@@ -82,6 +111,12 @@ export function PosPage({ navigate }: PageProps) {
     else addProduct(product, 1)
   }
 
+  /** Clic en el catálogo rápido: mismo flujo que el escáner y el foco regresa al buscador. */
+  const onCatalogPick = (product: ProductDto) => {
+    onPick(product)
+    if (!isWeighted(product)) focusScan()
+  }
+
   const onQtyConfirm = (value: number) => {
     if (!qtyFor) return
     if (qtyFor.key === null) addProduct(qtyFor.product, value)
@@ -117,6 +152,7 @@ export function PosPage({ navigate }: PageProps) {
       setAuthReason(null)
       setPendingPayments(null)
       resetCart()
+      setCatalogVersion((v) => v + 1)
       setDone({
         saleId: r.sale.id,
         folio: r.sale.folio ?? '',
@@ -135,7 +171,10 @@ export function PosPage({ navigate }: PageProps) {
       } else {
         setPayError(errorMessage(e))
       }
-      if (e instanceof ApiError && e.code === 'NO_OPEN_REGISTER') void register.reload()
+      if (e instanceof ApiError && e.code === 'NO_OPEN_REGISTER') {
+        void register.reload()
+        cashStatus.refresh()
+      }
     } finally {
       setBusy(false)
     }
@@ -147,6 +186,8 @@ export function PosPage({ navigate }: PageProps) {
       await call(api().sales.hold({ heldSaleId, lines: toLines(items), saleDiscount }))
       toast.success('Venta apartada')
       resetCart()
+      setCatalogVersion((v) => v + 1)
+      void loadHeldCount()
     } catch (e) {
       toast.error(errorMessage(e))
     }
@@ -169,6 +210,8 @@ export function PosPage({ navigate }: PageProps) {
       setHeldSaleId(held.id)
       setSelected(0)
       setHeldOpen(false)
+      setCatalogVersion((v) => v + 1)
+      void loadHeldCount()
       focusScan()
     } catch (e) {
       toast.error(errorMessage(e))
@@ -213,16 +256,18 @@ export function PosPage({ navigate }: PageProps) {
     return () => window.removeEventListener('keydown', listener)
   }, [])
 
-  if (register.loading && !register.data) return null
+  if (register.loading && !register.data) return <LoadingState label="Consultando la caja…" />
   if (register.error) return <Alert>{register.error}</Alert>
   if (!register.data) {
     return (
-      <div className="mx-auto mt-16 max-w-md">
+      <div className="mx-auto mt-12 max-w-md">
         <Card className="p-8 text-center">
-          <Wallet className="mx-auto mb-3 size-10 text-muted-foreground" />
+          <div className="mx-auto mb-4 grid size-14 place-items-center rounded-full bg-warning-soft">
+            <Wallet className="size-7 text-warning-strong" aria-hidden />
+          </div>
           <h2 className="text-lg font-semibold">No hay caja abierta</h2>
           <p className="mt-1 text-sm text-muted-foreground">Para vender se necesita una sesión de caja abierta.</p>
-          <div className="mt-5 flex justify-center gap-2">
+          <div className="mt-6 flex justify-center gap-2">
             {can('cash.open') ? (
               <Button onClick={() => navigate('cash')}>Abrir caja</Button>
             ) : (
@@ -238,125 +283,207 @@ export function PosPage({ navigate }: PageProps) {
   }
 
   const priced = totals.priced
+  const lineCount = items.length
   return (
-    <div className="flex h-full min-h-[560px] gap-4">
+    <div className="flex h-full min-h-[480px] gap-4">
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex items-center gap-3">
-          <div className="flex-1">
-            <ProductPicker inputRef={scanRef} autoFocus onPick={onPick} className="h-11 text-base" placeholder="Escanea o busca un producto (F2)" />
+          <div className="relative flex-1">
+            <ScanBarcode className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <ProductPicker
+              inputRef={scanRef}
+              autoFocus
+              onPick={onPick}
+              className="h-12 rounded-lg pl-11 text-base shadow-card"
+              placeholder="Escanea o busca un producto (F2)"
+            />
           </div>
           {heldSaleId !== null && <Badge tone="warning">Venta retomada</Badge>}
         </div>
-        <Card className="min-h-0 flex-1 overflow-auto">
-          <Table>
-            <THead>
-              <Tr>
-                <Th>Producto</Th>
-                <Th className="text-right">Cantidad</Th>
-                <Th className="text-right">Precio</Th>
-                <Th className="text-right">Descuento</Th>
-                <Th className="text-right">Importe</Th>
-                <Th />
-              </Tr>
-            </THead>
-            <TBody>
-              {items.length === 0 && (
-                <EmptyRow colSpan={6}>
-                  <ShoppingCart className="mx-auto mb-2 size-8 opacity-40" />
-                  Escanea un código o busca por nombre para empezar.
-                </EmptyRow>
-              )}
-              {items.map((item, index) => {
-                const line = priced?.lines[index]
-                return (
-                  <Tr
-                    key={item.key}
-                    onClick={() => setSelected(index)}
-                    className={cn('cursor-pointer', index === selected && 'bg-primary/10 hover:bg-primary/10')}
-                  >
-                    <Td>
-                      <div className="font-medium">{item.product.name}</div>
-                      <div className="text-xs text-muted-foreground">{item.product.primaryBarcode ?? item.product.internalCode}</div>
-                    </Td>
-                    <Td className="text-right">
-                      <button
-                        type="button"
-                        className="rounded px-2 py-1 tabular-nums hover:bg-muted"
-                        onClick={() => setQtyFor({ product: item.product, key: item.key, initial: item.qty })}
-                      >
-                        {qty(item.qty, item.product.factor, item.product.baseUnit)}
-                      </button>
-                    </Td>
-                    <Td className="text-right tabular-nums">
-                      <div>{money(unitPriceOf(item))}</div>
-                      {item.product.wholesalePrice !== null && (
-                        <button type="button" className="text-xs text-primary hover:underline" onClick={() => togglePriceType(item)}>
-                          {item.priceType === 'wholesale' ? 'Mayoreo · usar normal' : 'Usar mayoreo'}
-                        </button>
+
+        {can('products.view') && <QuickCatalog onPick={onCatalogPick} refreshKey={catalogVersion} />}
+
+        <Card className="flex min-h-[180px] flex-1 flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b px-4 py-2">
+            <span className="text-sm font-semibold">Carrito</span>
+            <span className="text-xs text-muted-foreground">
+              {lineCount === 0 ? 'Sin artículos' : `${lineCount} ${lineCount === 1 ? 'línea' : 'líneas'}`}
+            </span>
+          </div>
+          <div ref={cartScroll} className="min-h-0 flex-1 overflow-auto">
+            <Table aria-label="Carrito de la venta" className="[&_td]:py-1.5">
+              <THead>
+                <Tr>
+                  <Th>Producto</Th>
+                  <Th className="text-right">Cantidad</Th>
+                  <Th className="text-right">Precio</Th>
+                  <Th className="text-right">Desc.</Th>
+                  <Th className="text-right">Importe</Th>
+                  <Th className="w-10">
+                    <span className="sr-only">Acciones</span>
+                  </Th>
+                </Tr>
+              </THead>
+              <TBody>
+                {items.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-10 text-center">
+                      <ShoppingCart className="mx-auto mb-2 size-9 text-slate-400" aria-hidden />
+                      <p className="font-medium">El carrito está vacío</p>
+                      <p className="mt-0.5 text-sm text-muted-foreground">Escanea un código o busca por nombre para empezar.</p>
+                    </td>
+                  </tr>
+                )}
+                {items.map((item, index) => {
+                  const line = priced?.lines[index]
+                  const isSelected = index === selected
+                  return (
+                    <Tr
+                      key={item.key}
+                      data-selected={isSelected || undefined}
+                      onClick={() => setSelected(index)}
+                      className={cn(
+                        'cursor-pointer',
+                        isSelected && 'bg-primary-soft shadow-[inset_4px_0_0_var(--color-primary)] hover:bg-primary-soft'
                       )}
-                    </Td>
-                    <Td className="text-right tabular-nums">
-                      <button type="button" className="rounded px-2 py-1 hover:bg-muted" onClick={() => setDiscountFor(item.key)}>
-                        {line && line.discountAmount > 0 ? `-${money(line.discountAmount)}` : <Percent className="size-3.5 opacity-50" />}
-                      </button>
-                    </Td>
-                    <Td className="text-right font-medium tabular-nums">{line ? money(line.lineTotal) : '—'}</Td>
-                    <Td className="w-10 text-right">
-                      <Button size="icon" variant="ghost" aria-label="Quitar línea" onClick={() => removeLine(index)}>
-                        <Trash2 />
-                      </Button>
-                    </Td>
-                  </Tr>
-                )
-              })}
-            </TBody>
-          </Table>
+                    >
+                      <Td className="max-w-0 min-w-36 py-1.5">
+                        {isSelected && <span className="sr-only">Línea seleccionada: </span>}
+                        <div className="truncate font-medium">{item.product.name}</div>
+                        <div className="truncate text-xs text-muted-foreground">{item.product.primaryBarcode ?? item.product.internalCode}</div>
+                      </Td>
+                      <Td className="py-1.5 text-right">
+                        <button
+                          type="button"
+                          aria-label={`Cambiar cantidad de ${item.product.name}`}
+                          className="rounded-md border border-slate-300 bg-card px-2 py-1 font-medium tabular-nums hover:border-primary hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          onClick={() => setQtyFor({ product: item.product, key: item.key, initial: item.qty })}
+                        >
+                          {qty(item.qty, item.product.factor, item.product.baseUnit)}
+                        </button>
+                      </Td>
+                      <Td className="text-right tabular-nums">
+                        <div>{money(unitPriceOf(item))}</div>
+                        {item.product.wholesalePrice !== null && (
+                          <button
+                            type="button"
+                            className={cn(
+                              'mt-0.5 rounded px-1 text-[11px] font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              item.priceType === 'wholesale' ? 'bg-info-soft text-info-strong' : 'text-primary'
+                            )}
+                            onClick={() => togglePriceType(item)}
+                          >
+                            {item.priceType === 'wholesale' ? 'Mayoreo · usar normal' : 'Usar mayoreo'}
+                          </button>
+                        )}
+                      </Td>
+                      <Td className="text-right tabular-nums">
+                        <button
+                          type="button"
+                          aria-label={`Descuento de ${item.product.name}`}
+                          className={cn(
+                            'rounded-md px-2 py-1 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            line && line.discountAmount > 0 ? 'font-medium text-success' : 'text-muted-foreground'
+                          )}
+                          onClick={() => setDiscountFor(item.key)}
+                        >
+                          {line && line.discountAmount > 0 ? `-${money(line.discountAmount)}` : <Percent className="size-3.5" />}
+                        </button>
+                      </Td>
+                      <Td className="text-right font-semibold tabular-nums">{line ? money(line.lineTotal) : '—'}</Td>
+                      <Td className="w-10 text-right">
+                        <Button size="icon" variant="ghost-danger" aria-label="Quitar línea" title="Quitar línea (Supr)" onClick={() => removeLine(index)}>
+                          <Trash2 />
+                        </Button>
+                      </Td>
+                    </Tr>
+                  )
+                })}
+              </TBody>
+            </Table>
+          </div>
         </Card>
-        <div className="text-xs text-muted-foreground">
-          F2 buscar · F12 cobrar · F4 apartar · F6 ventas en espera · Supr quitar línea · ↑↓ elegir línea (Supr y ↑↓ fuera del buscador)
-        </div>
       </div>
 
-      <div className="flex w-80 shrink-0 flex-col gap-3">
-        <Card className="space-y-2 p-4">
-          <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">Subtotal</span>
-            <span className="tabular-nums">{money(priced?.subtotal ?? 0)}</span>
+      <aside className="flex w-72 shrink-0 flex-col gap-3 xl:w-80" aria-label="Resumen de cobro">
+        <Card className="flex flex-col p-4">
+          <div className="space-y-1.5 text-sm">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Subtotal</span>
+              <span className="tabular-nums">{money(priced?.subtotal ?? 0)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Descuentos{saleDiscount ? ' (incluye venta)' : ''}</span>
+              <span className={cn('tabular-nums', (priced?.discountTotal ?? 0) > 0 && 'font-medium text-success')}>
+                {(priced?.discountTotal ?? 0) > 0 ? `-${money(priced!.discountTotal)}` : money(0)}
+              </span>
+            </div>
           </div>
-          <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">Descuentos</span>
-            <span className="tabular-nums">-{money(priced?.discountTotal ?? 0)}</span>
+          <div className="mt-3 rounded-lg bg-slate-900 px-4 py-3 text-white [container-type:inline-size]">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Total a cobrar</div>
+            {/* El total nunca se recorta: la letra se ajusta al ancho del panel según los caracteres del importe. */}
+            <div
+              className="mt-0.5 whitespace-nowrap font-bold leading-tight tabular-nums"
+              style={{ fontSize: totalFontSize(money(total)) }}
+              data-testid="pos-total"
+            >
+              {money(total)}
+            </div>
           </div>
-          <div className="border-t pt-2">
-            <div className="text-xs uppercase tracking-wide text-muted-foreground">Total</div>
-            <div className="text-4xl font-bold tabular-nums">{money(total)}</div>
-          </div>
-          {totals.error && <Alert>{totals.error}</Alert>}
-          <Button size="lg" className="h-14 w-full text-lg" onClick={openPayment} disabled={items.length === 0}>
-            Cobrar (F12)
+          {totals.error && (
+            <div className="mt-3">
+              <Alert>{totals.error}</Alert>
+            </div>
+          )}
+          <Button size="xl" className="mt-3 w-full justify-between" onClick={openPayment} disabled={items.length === 0}>
+            <span className="flex items-center gap-2">
+              <Banknote /> Cobrar
+            </span>
+            <Kbd className="border-white/40 bg-white/15 text-white">F12</Kbd>
           </Button>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="mt-2 grid grid-cols-2 gap-2">
             <Button variant="outline" onClick={() => setDiscountFor('sale')} disabled={items.length === 0}>
               <Percent /> Descuento
             </Button>
             <Button variant="outline" onClick={() => void hold()} disabled={items.length === 0}>
               <Hand /> Apartar
             </Button>
-            <Button variant="outline" onClick={() => setHeldOpen(true)}>
+            <Button
+              variant="outline"
+              onClick={() => setHeldOpen(true)}
+              aria-label={heldCount > 0 ? `En espera: ${heldCount} ${heldCount === 1 ? 'venta apartada' : 'ventas apartadas'}` : 'En espera'}
+            >
               <ListRestart /> En espera
+              {heldCount > 0 && (
+                <Badge tone="primary" className="px-1.5" aria-hidden data-testid="held-count">
+                  {heldCount}
+                </Badge>
+              )}
             </Button>
-            <Button variant="outline" className="text-destructive" onClick={requestClear} disabled={items.length === 0}>
+            <Button variant="outline" className="text-destructive hover:text-destructive-strong" onClick={requestClear} disabled={items.length === 0}>
               <Ban /> Vaciar
             </Button>
           </div>
         </Card>
-        <Card className="p-4 text-xs text-muted-foreground">
-          <div className="font-medium text-foreground">Caja abierta</div>
-          <div>
-            {register.data.openedByName} · {formatDateTime(register.data.openedAt)}
-          </div>
+
+        <Card className="p-3">
+          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Atajos de teclado</div>
+          <ul className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs text-slate-700">
+            <Shortcut keys={['F2']} label="Buscar" />
+            <Shortcut keys={['F12']} label="Cobrar" />
+            <Shortcut keys={['F4']} label="Apartar" />
+            <Shortcut keys={['F6']} label="En espera" />
+            <Shortcut keys={['Supr']} label="Quitar línea" />
+            <Shortcut keys={['↑', '↓']} label="Elegir línea" />
+          </ul>
+          <p className="mt-2 text-[11px] text-muted-foreground">Supr y ↑↓ actúan fuera del buscador.</p>
         </Card>
-      </div>
+
+        <div className="mt-auto flex items-center gap-2 px-1 text-xs text-muted-foreground">
+          <span className="size-2 rounded-full bg-success" aria-hidden />
+          Caja #{register.data.id} · {register.data.openedByName} · {formatDateTime(register.data.openedAt)}
+        </div>
+      </aside>
 
       <QuantityDialog
         product={qtyFor?.product ?? null}
@@ -420,7 +547,15 @@ export function PosPage({ navigate }: PageProps) {
           focusScan()
         }}
       />
-      <HeldSalesDialog open={heldOpen} onClose={() => setHeldOpen(false)} onResume={(h) => void resume(h)} />
+      <HeldSalesDialog
+        open={heldOpen}
+        onClose={() => {
+          setHeldOpen(false)
+          void loadHeldCount()
+          focusScan()
+        }}
+        onResume={(h) => void resume(h)}
+      />
       <SaleDoneDialog
         result={done}
         onClose={() => {
@@ -429,5 +564,26 @@ export function PosPage({ navigate }: PageProps) {
         }}
       />
     </div>
+  )
+}
+
+/**
+ * Tamaño del total a cobrar: 2.6rem como máximo y, si el importe es largo, lo que quepa en el ancho del
+ * panel (unidad cqw del contenedor). 0.62 em es el ancho de una cifra tabular en negrita con holgura.
+ */
+export function totalFontSize(text: string): string {
+  return `min(2.6rem, calc(100cqw / ${(text.length * 0.62).toFixed(2)}))`
+}
+
+function Shortcut({ keys, label }: { keys: string[]; label: string }) {
+  return (
+    <li className="flex items-center gap-1.5">
+      <span className="flex shrink-0 gap-0.5">
+        {keys.map((k) => (
+          <Kbd key={k}>{k}</Kbd>
+        ))}
+      </span>
+      <span className="truncate">{label}</span>
+    </li>
   )
 }

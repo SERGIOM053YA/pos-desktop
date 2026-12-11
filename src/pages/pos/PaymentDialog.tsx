@@ -7,7 +7,7 @@ import { MoneyInput, moneyValue } from '@/components/MoneyInput'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Alert, Field, Input } from '@/components/ui/primitives'
-import { money } from '@/lib/utils'
+import { cn, money } from '@/lib/utils'
 
 interface TransferDraft {
   amount: string
@@ -102,21 +102,21 @@ export function PaymentDialog({
       }
     >
       <form onSubmit={submit} className="space-y-4">
-        <div className="rounded-lg bg-muted/60 px-4 py-3 text-center">
-          <div className="text-xs uppercase tracking-wide text-muted-foreground">Total a cobrar</div>
+        <div className="rounded-lg bg-slate-900 px-4 py-3 text-center text-white">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Total a cobrar</div>
           <div className="text-4xl font-bold tabular-nums">{money(total)}</div>
         </div>
         {error && <Alert>{error}</Alert>}
 
         <Field label={transfers.length ? `Efectivo recibido (por cobrar en efectivo: ${money(cashDue)})` : 'Efectivo recibido'}>
-          <MoneyInput ref={cashRef} value={cash} onValueChange={setCash} placeholder="0.00" className="h-12 text-xl" />
+          <MoneyInput ref={cashRef} value={cash} onValueChange={setCash} placeholder="0.00" className="h-14 text-2xl font-semibold" />
         </Field>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => setCash(centsToInput(cashDue))} disabled={cashDue === 0}>
+        <div className="grid grid-cols-5 gap-2" role="group" aria-label="Importes rápidos en efectivo">
+          <Button size="lg" variant="secondary" className="h-12 px-2 font-semibold" onClick={() => setCash(centsToInput(cashDue))} disabled={cashDue === 0}>
             Exacto
           </Button>
           {BILLS.filter((b) => b >= cashDue).slice(0, 4).map((b) => (
-            <Button key={b} size="sm" variant="outline" onClick={() => setCash(centsToInput(b))}>
+            <Button key={b} size="lg" variant="outline" className="h-12 px-2 font-semibold tabular-nums" onClick={() => setCash(centsToInput(b))}>
               {money(b)}
             </Button>
           ))}
@@ -135,14 +135,14 @@ export function PaymentDialog({
             </Button>
           </div>
           {transfers.map((t, i) => (
-            <div key={i} className="grid grid-cols-[8rem_1fr_auto] items-end gap-2 rounded-md border p-2">
+            <div key={i} className="grid grid-cols-[9rem_1fr_auto] items-end gap-2 rounded-md border bg-muted/50 p-2.5">
               <Field label="Importe">
                 <MoneyInput value={t.amount} onValueChange={(v) => setTransfer(i, { amount: v })} />
               </Field>
               <Field label="Referencia bancaria">
                 <Input value={t.reference} onChange={(e) => setTransfer(i, { reference: e.target.value })} maxLength={60} />
               </Field>
-              <Button size="icon" variant="ghost" onClick={() => setTransfers((l) => l.filter((_, j) => j !== i))} aria-label="Quitar">
+              <Button size="icon" variant="ghost" onClick={() => setTransfers((l) => l.filter((_, j) => j !== i))} aria-label={`Quitar transferencia ${i + 1}`}>
                 <Trash2 />
               </Button>
               {canConfirmTransfers && (
@@ -158,11 +158,17 @@ export function PaymentDialog({
           )}
         </div>
 
-        <div className="flex items-center justify-between rounded-lg border px-4 py-3">
-          <span className="text-sm text-muted-foreground">Cambio</span>
-          <span className="text-2xl font-semibold tabular-nums">{parsed.plan ? money(parsed.plan.change) : '—'}</span>
+        <div
+          className={cn(
+            'flex items-center justify-between rounded-lg border px-4 py-3',
+            parsed.plan && parsed.plan.change > 0 ? 'border-success/30 bg-success-soft text-success-strong' : 'bg-muted'
+          )}
+          aria-live="polite"
+        >
+          <span className="text-sm font-semibold uppercase tracking-wide">Cambio</span>
+          <span className="text-3xl font-bold tabular-nums">{parsed.plan ? money(parsed.plan.change) : '—'}</span>
         </div>
-        {parsed.error && (cash.trim() !== '' || transfers.length > 0) && <p className="text-sm text-destructive">{parsed.error}</p>}
+        {parsed.error && (cash.trim() !== '' || transfers.length > 0) && <p className="text-sm font-medium text-destructive">{parsed.error}</p>}
         <button type="submit" className="hidden" />
       </form>
     </Dialog>

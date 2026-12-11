@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Plus, ScanBarcode, Search } from 'lucide-react'
+import { Package, Plus, ScanBarcode, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ProductDto } from '@shared/types'
 import { useSession } from '@/app/session'
@@ -86,9 +86,10 @@ export function ProductsPage(_props: PageProps) {
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative min-w-72 flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
-            <Input ref={searchRef} autoFocus className="pl-9" placeholder="Buscar por nombre, descripción o código (F2)" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Input ref={searchRef} autoFocus aria-label="Buscar productos" className="pl-9" placeholder="Buscar por nombre, descripción o código (F2)" value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
           <Select
+            aria-label="Filtrar por categoría"
             className="w-52"
             value={categoryId ?? ''}
             onChange={(e) => {
@@ -109,7 +110,7 @@ export function ProductsPage(_props: PageProps) {
           </label>
           <form onSubmit={onScan} className="relative w-64">
             <ScanBarcode className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
-            <Input className="pl-9" placeholder="Escanear código y Enter" value={scan} onChange={(e) => setScan(e.target.value)} />
+            <Input aria-label="Escanear código de producto" className="pl-9" placeholder="Escanear código y Enter" value={scan} onChange={(e) => setScan(e.target.value)} />
           </form>
         </div>
         {scanResult && (
@@ -153,7 +154,9 @@ export function ProductsPage(_props: PageProps) {
           </THead>
           <TBody>
             {!products.loading && products.data?.items.length === 0 && (
-              <EmptyRow colSpan={7}>{debounced ? 'Sin resultados para la búsqueda.' : 'Aún no hay productos registrados.'}</EmptyRow>
+              <EmptyRow colSpan={7} icon={Package}>
+                {debounced ? 'Sin resultados para la búsqueda.' : 'Aún no hay productos registrados.'}
+              </EmptyRow>
             )}
             {products.data?.items.map((p) => (
               <Tr key={p.id} className="cursor-pointer" onClick={() => setEditing({ productId: p.id })}>

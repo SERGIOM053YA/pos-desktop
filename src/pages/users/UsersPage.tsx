@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, Users } from 'lucide-react'
 import type { RoleKey } from '@shared/permissions'
 import type { UserDto } from '@shared/types'
 import { useSession } from '@/app/session'
 import type { PageProps } from '@/app/Shell'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Alert, Badge, Card, Field, Input, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
+import { Alert, Badge, Card, EmptyRow, Field, Input, LoadingState, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, call } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
 import { formatDateTime } from '@/lib/utils'
@@ -68,6 +68,18 @@ export function UsersPage(_props: PageProps) {
             </Tr>
           </THead>
           <TBody>
+            {users.loading && !users.data && !users.error && (
+              <tr>
+                <td colSpan={6}>
+                  <LoadingState label="Cargando usuarios…" className="py-8" />
+                </td>
+              </tr>
+            )}
+            {users.data?.length === 0 && (
+              <EmptyRow colSpan={6} icon={Users}>
+                Aún no hay usuarios. Crea el primero con «Nuevo usuario».
+              </EmptyRow>
+            )}
             {users.data?.map((u) => {
               const locked = u.lockedUntil !== null && new Date(u.lockedUntil).getTime() > Date.now()
               const manageable = canManage(u.roleKey) && u.id !== session?.userId

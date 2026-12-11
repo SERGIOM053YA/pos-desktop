@@ -1,29 +1,64 @@
 @import 'tailwindcss';
 
-/* Tokens al estilo shadcn/ui. Fuentes del sistema: la app funciona sin Internet. */
+/*
+ * Sistema de diseño de POS Desktop. Fuentes del sistema: la app funciona sin Internet.
+ * Contrastes verificados (WCAG 2.2 AA, texto normal ≥ 4.5:1, componentes ≥ 3:1):
+ *   foreground/card 17.9 · muted-foreground/card 7.6 · muted-foreground/background 6.7
+ *   primary/card 6.7 · success 5.0 · warning 5.0 (sobre blanco; 4.46 sobre el lienzo #eef2f6:
+ *   en el lienzo usar warning-strong, 7.2) · destructive 6.5 · info 5.9
+ *   badges (texto sobre fondo suave) 6.4–7.2 · input (borde)/card 3.2
+ *   sidebar: texto 12.0 · subtítulos 7.0 sobre sidebar.
+ */
 @theme {
-  --font-sans: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
 
-  --color-background: oklch(0.985 0.002 247);
-  --color-foreground: oklch(0.21 0.02 265);
-  --color-card: oklch(1 0 0);
-  --color-muted: oklch(0.967 0.003 265);
-  --color-muted-foreground: oklch(0.55 0.02 265);
-  --color-border: oklch(0.92 0.004 265);
-  --color-input: oklch(0.88 0.006 265);
-  --color-ring: oklch(0.55 0.17 255);
-  --color-primary: oklch(0.48 0.17 255);
-  --color-primary-foreground: oklch(0.985 0 0);
-  --color-secondary: oklch(0.95 0.01 255);
-  --color-secondary-foreground: oklch(0.3 0.05 255);
-  --color-destructive: oklch(0.55 0.21 27);
-  --color-destructive-foreground: oklch(0.985 0 0);
-  --color-success: oklch(0.55 0.14 150);
-  --color-warning: oklch(0.7 0.15 70);
+  /* Lienzo y superficies */
+  --color-background: #eef2f6;
+  --color-foreground: #0f172a;
+  --color-card: #ffffff;
+  --color-muted: #f1f5f9;
+  --color-muted-foreground: #475569;
+  --color-border: #dde3ea;
+  --color-input: #8391a5;
+  --color-ring: #2563eb;
 
+  /* Acento primario */
+  --color-primary: #1d4ed8;
+  --color-primary-hover: #1e40af;
+  --color-primary-foreground: #ffffff;
+  --color-primary-soft: #eff6ff;
+  --color-secondary: #e8eef6;
+  --color-secondary-foreground: #1e293b;
+
+  /* Semánticos: color sólido (texto/icono sobre blanco) + fondo suave + texto sobre fondo suave */
+  --color-success: #15803d;
+  --color-success-soft: #dcfce7;
+  --color-success-strong: #166534;
+  --color-warning: #b45309;
+  --color-warning-soft: #fef3c7;
+  --color-warning-strong: #92400e;
+  --color-destructive: #b91c1c;
+  --color-destructive-foreground: #ffffff;
+  --color-destructive-soft: #fee2e2;
+  --color-destructive-strong: #991b1b;
+  --color-info: #0369a1;
+  --color-info-soft: #e0f2fe;
+  --color-info-strong: #075985;
+
+  /* Menú lateral */
+  --color-sidebar: #0f172a;
+  --color-sidebar-foreground: #cbd5e1;
+  --color-sidebar-muted: #94a3b8;
+  --color-sidebar-hover: #1e293b;
+
+  --radius-sm: 0.375rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.06), 0 1px 3px rgb(15 23 42 / 0.04);
+  --shadow-raised: 0 4px 12px rgb(15 23 42 / 0.08), 0 1px 3px rgb(15 23 42 / 0.06);
 }
 
 @layer base {
@@ -39,9 +74,61 @@
     background: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
+    font-size: 14px;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
   input[type='number']::-webkit-inner-spin-button {
     -webkit-appearance: none;
+  }
+
+  /* Foco visible nítido para teclado en cualquier control, sin anillo al hacer clic. */
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+
+  /* Importes, cantidades y folios: cifras de ancho fijo para que las columnas no "bailen". */
+  table td,
+  kbd,
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  kbd {
+    font-family: var(--font-mono);
+  }
+
+  /* Barras de desplazamiento limpias (Chromium / Electron). */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #c3ccd8;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+    background-clip: padding-box;
+  }
+  .scroll-dark::-webkit-scrollbar-thumb {
+    background: #334155;
+    background-clip: padding-box;
+  }
+}
+
+/* Sin animaciones que retrasen el cobro: quien las desactiva en Windows tampoco ve transiciones. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
   }
 }

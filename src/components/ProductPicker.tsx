@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type Ref } from 'react'
+import { useEffect, useId, useState, type KeyboardEvent, type Ref } from 'react'
 import { toast } from 'sonner'
 import type { ProductDto } from '@shared/types'
 import { Input } from '@/components/ui/primitives'
@@ -23,6 +23,8 @@ export function ProductPicker({
   const [results, setResults] = useState<ProductDto[]>([])
   const [open, setOpen] = useState(false)
   const [highlight, setHighlight] = useState(0)
+  const listId = useId()
+  const listOpen = open && results.length > 0
 
   useEffect(() => {
     if (query.trim().length < 2) {
@@ -79,6 +81,12 @@ export function ProductPicker({
     <div className="relative">
       <Input
         ref={inputRef}
+        aria-label={placeholder}
+        role="combobox"
+        aria-expanded={listOpen}
+        aria-autocomplete="list"
+        aria-controls={listOpen ? listId : undefined}
+        aria-activedescendant={listOpen && results[highlight] ? `${listId}-${highlight}` : undefined}
         className={className}
         autoFocus={autoFocus}
         value={query}
@@ -89,20 +97,24 @@ export function ProductPicker({
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
       />
       {open && results.length > 0 && (
-        <div className="absolute z-30 mt-1 max-h-72 w-full overflow-auto rounded-md border bg-card shadow-lg">
+        <div className="absolute z-30 mt-1 max-h-72 w-full overflow-auto rounded-lg border bg-card py-1 shadow-raised" id={listId} role="listbox" aria-label="Resultados de la búsqueda">
           {results.map((p, i) => (
             <button
               key={p.id}
               type="button"
+              id={`${listId}-${i}`}
+              tabIndex={-1}
+              role="option"
+              aria-selected={i === highlight}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(p)}
-              className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm ${i === highlight ? 'bg-muted' : ''}`}
+              className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm ${i === highlight ? 'bg-primary-soft' : 'hover:bg-muted'}`}
             >
               <span>
                 {p.name} <span className="text-xs text-muted-foreground">{p.internalCode}</span>
                 {!p.isActive && <span className="ml-1 text-xs text-destructive">(inactivo)</span>}
               </span>
-              <span className="text-muted-foreground">{money(p.salePrice)}</span>
+              <span className="font-semibold tabular-nums">{money(p.salePrice)}</span>
             </button>
           ))}
         </div>

@@ -53,6 +53,8 @@ export default defineConfig({
     plugins: [react(), tailwindcss(), cspPlugin],
     build: {
       outDir: resolve(import.meta.dirname, 'out/renderer'),
+      // PERF-002: electron-vite no minifica por omisión; el Renderer sí se minifica (menos que parsear al arrancar).
+      minify: true,
       rolldownOptions: { input: { index: resolve(import.meta.dirname, 'src/index.html') } }
     }
   }

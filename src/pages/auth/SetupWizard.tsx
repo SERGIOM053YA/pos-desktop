@@ -48,7 +48,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
         <Field label="Confirmar contraseña" error={confirmError}>
           <Input type="password" value={form.confirm} onChange={set('confirm')} autoComplete="new-password" />
         </Field>
-        <Button type="submit" className="w-full" disabled={busy}>
+        <Button type="submit" size="lg" className="w-full" disabled={busy}>
           {busy ? 'Creando…' : 'Crear Superadmin'}
         </Button>
       </form>

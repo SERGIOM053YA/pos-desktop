@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { PageProps } from '@/app/Shell'
 import { Button } from '@/components/ui/button'
+import { FolderTree } from 'lucide-react'
 import { Alert, Badge, Card, EmptyRow, Input, PageHeader, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, call } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
@@ -36,7 +37,7 @@ export function CategoriesPage(_props: PageProps) {
       <PageHeader title="Categorías" description="Agrupan productos para buscarlos y filtrarlos. Se desactivan, no se borran." />
       <Card className="mb-4 p-4">
         <form onSubmit={create} className="flex gap-2">
-          <Input placeholder="Nueva categoría, p. ej. Lácteos" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={Boolean(fields.name)} />
+          <Input aria-label="Nombre de la nueva categoría" placeholder="Nueva categoría, p. ej. Lácteos" value={name} onChange={(e) => setName(e.target.value)} aria-invalid={Boolean(fields.name)} />
           <Button type="submit" disabled={busy || name.trim().length < 2}>
             Agregar
           </Button>
@@ -57,7 +58,11 @@ export function CategoriesPage(_props: PageProps) {
             </Tr>
           </THead>
           <TBody>
-            {categories.data?.length === 0 && <EmptyRow colSpan={3}>Aún no hay categorías.</EmptyRow>}
+            {categories.data?.length === 0 && (
+              <EmptyRow colSpan={3} icon={FolderTree}>
+                Aún no hay categorías. Agrega la primera arriba.
+              </EmptyRow>
+            )}
             {categories.data?.map((c) => (
               <Tr key={c.id}>
                 <Td>

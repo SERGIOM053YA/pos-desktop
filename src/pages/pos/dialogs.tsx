@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ListRestart } from 'lucide-react'
 import { parseMoney } from '@shared/money'
 import type { DiscountSpec } from '@shared/pricing'
 import type { HeldSaleDto, ProductDto } from '@shared/types'
@@ -63,7 +64,7 @@ export function QuantityDialog({
           error={text && value === null ? `Usa un número mayor que cero con máximo ${decimals} decimales` : undefined}
           hint={product.factor !== 1 ? 'Ejemplo: 0.350 son 350 gramos' : undefined}
         >
-          <Input ref={ref} value={text} onChange={(e) => setText(e.target.value)} inputMode="decimal" className="h-12 text-xl tabular-nums" />
+          <Input ref={ref} value={text} onChange={(e) => setText(e.target.value)} inputMode="decimal" className="h-14 text-2xl font-semibold tabular-nums" />
         </Field>
         <p className="text-sm text-muted-foreground">Existencia: {qty(product.stock, product.factor, product.baseUnit)}</p>
       </form>
@@ -244,7 +245,18 @@ export function HeldSalesDialog({
           </Tr>
         </THead>
         <TBody>
-          {items?.length === 0 && <EmptyRow colSpan={5}>No hay ventas en espera.</EmptyRow>}
+          {items === null && !error && (
+            <tr>
+              <td colSpan={5} className="py-8 text-center text-sm text-muted-foreground" role="status">
+                Cargando…
+              </td>
+            </tr>
+          )}
+          {items?.length === 0 && (
+            <EmptyRow colSpan={5} icon={ListRestart}>
+              No hay ventas en espera.
+            </EmptyRow>
+          )}
           {items?.map((h) => (
             <Tr key={h.id}>
               <Td>{formatDateTime(h.createdAt)}</Td>
@@ -256,7 +268,7 @@ export function HeldSalesDialog({
                   <Button size="sm" onClick={() => onResume(h)}>
                     Retomar
                   </Button>
-                  <Button size="sm" variant="ghost" className="text-destructive" onClick={() => void discard(h.id)}>
+                  <Button size="sm" variant="ghost-danger" onClick={() => void discard(h.id)}>
                     Descartar
                   </Button>
                 </div>
@@ -324,14 +336,14 @@ export function SaleDoneDialog({
       }
     >
       <div className="space-y-3">
-        <div className="grid grid-cols-2 gap-3 text-center">
-          <div className="rounded-lg bg-muted/60 p-3">
-            <div className="text-xs uppercase text-muted-foreground">Total</div>
-            <div className="text-2xl font-semibold tabular-nums">{money(result.total)}</div>
+        <div className="grid grid-cols-[2fr_3fr] gap-3 text-center">
+          <div className="flex flex-col justify-center rounded-lg border bg-muted p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Total cobrado</div>
+            <div className="mt-0.5 text-2xl font-semibold tabular-nums">{money(result.total)}</div>
           </div>
-          <div className="rounded-lg bg-success/10 p-3">
-            <div className="text-xs uppercase text-muted-foreground">Cambio</div>
-            <div className="text-3xl font-bold tabular-nums text-success">{money(result.change)}</div>
+          <div className="rounded-lg border border-success/30 bg-success-soft p-3" aria-live="polite">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-success-strong">Cambio a entregar</div>
+            <div className="mt-0.5 text-5xl font-bold leading-tight tabular-nums text-success-strong">{money(result.change)}</div>
           </div>
         </div>
         {result.pending && <Alert tone="warning">La transferencia quedó pendiente de verificar.</Alert>}

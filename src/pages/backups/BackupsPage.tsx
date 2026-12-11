@@ -129,7 +129,11 @@ export function BackupsPage(_props: PageProps) {
             </Tr>
           </THead>
           <TBody>
-            {list.data?.length === 0 && <EmptyRow colSpan={6}>Aún no hay respaldos.</EmptyRow>}
+            {list.data?.length === 0 && (
+              <EmptyRow colSpan={6} icon={DatabaseBackup}>
+                Aún no hay respaldos. Usa «Respaldar ahora» para crear el primero.
+              </EmptyRow>
+            )}
             {list.data?.map((b: BackupDto) => (
               <Tr key={b.id}>
                 <Td>{formatDateTime(b.createdAt)}</Td>

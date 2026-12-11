@@ -29,12 +29,12 @@ function LoginForm({ onRecover }: { onRecover: () => void }) {
       <form className="space-y-4" onSubmit={submit}>
         {message && <Alert>{message}</Alert>}
         <Field label="Usuario">
-          <Input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
+          <Input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" className="h-10" />
         </Field>
         <Field label="Contraseña">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className="h-10" />
         </Field>
-        <Button type="submit" className="w-full" disabled={busy || !username || !password}>
+        <Button type="submit" size="lg" className="w-full" disabled={busy || !username || !password}>
           {busy ? 'Verificando…' : 'Entrar'}
         </Button>
         <p className="text-center text-xs text-muted-foreground">

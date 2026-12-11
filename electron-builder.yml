@@ -14,6 +14,9 @@ files:
 extraResources:
   - from: electron/database/migrations
     to: migrations
+  # PKG-001: icono de la ventana en tiempo de ejecución (el del .exe lo incrusta win.icon).
+  - from: build/icon.ico
+    to: icon.ico
 asar: true
 asarUnpack:
   - '**/*.node'
@@ -21,6 +24,8 @@ asarUnpack:
 # funcionan en Node y en Electron sin recompilar, por eso no se ejecuta node-gyp.
 npmRebuild: false
 win:
+  # PKG-001: icono propio (16–256 px). Se regenera con `npm run icon` (scripts/make-icon.mjs).
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64]
@@ -31,3 +36,5 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   shortcutName: POS Desktop
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico

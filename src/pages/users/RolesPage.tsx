@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { MODULE_LABELS, type PermissionKey, type RoleKey } from '@shared/permissions'
 import type { PageProps } from '@/app/Shell'
 import { Button } from '@/components/ui/button'
-import { Alert, Badge, Card, CardHeader, PageHeader } from '@/components/ui/primitives'
+import { ShieldCheck } from 'lucide-react'
+import { Alert, Badge, Card, CardHeader, EmptyState, LoadingState, PageHeader } from '@/components/ui/primitives'
 import { api, call } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
@@ -37,9 +38,20 @@ export function RolesPage(_props: PageProps) {
   return (
     <div className="max-w-4xl">
       <PageHeader title="Roles y permisos" description="Los cambios aplican de inmediato, incluso a usuarios con sesión abierta." />
-      <div className="mb-4 flex gap-2">
+      {(roles.error || permissions.error) && (
+        <div className="mb-4">
+          <Alert>{roles.error ?? permissions.error}</Alert>
+        </div>
+      )}
+      {(roles.loading || permissions.loading) && !roles.data && !roles.error && <LoadingState label="Cargando roles…" />}
+      {roles.data?.length === 0 && (
+        <Card>
+          <EmptyState icon={ShieldCheck} title="No hay roles configurados." />
+        </Card>
+      )}
+      <div className="mb-4 flex gap-2" role="group" aria-label="Rol a editar">
         {roles.data?.map((r) => (
-          <Button key={r.key} variant={r.key === selected ? 'default' : 'outline'} onClick={() => setSelected(r.key)}>
+          <Button key={r.key} aria-pressed={r.key === selected} variant={r.key === selected ? 'default' : 'outline'} onClick={() => setSelected(r.key)}>
             {r.name}
           </Button>
         ))}

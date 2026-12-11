@@ -6,7 +6,8 @@ import type { PageProps } from '@/app/Shell'
 import { ProductPicker } from '@/components/ProductPicker'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Alert, Badge, Card, CardHeader, EmptyRow, Field, Input, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
+import { Boxes, History } from 'lucide-react'
+import { Alert, Badge, Card, CardHeader, EmptyRow, EmptyState, Field, Input, LoadingState, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, call } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
 import { cn, formatDate, formatDateTime, money, qty } from '@/lib/utils'
@@ -42,7 +43,16 @@ export function InventoryPage({ navigate }: PageProps) {
             ['movements', 'Movimientos recientes']
           ] as const
         ).map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setTab(id)} className={cn('flex-1 rounded-md px-3 py-1.5', tab === id ? 'bg-card font-medium shadow-sm' : 'text-muted-foreground')}>
+          <button
+            key={id}
+            type="button"
+            aria-pressed={tab === id}
+            onClick={() => setTab(id)}
+            className={cn(
+              'flex-1 rounded-md px-3 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              tab === id ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
             {label}
           </button>
         ))}
@@ -52,7 +62,13 @@ export function InventoryPage({ navigate }: PageProps) {
           <Card className="mb-4 p-4">
             <ProductPicker onPick={setProduct} autoFocus />
           </Card>
-          {product ? <ProductBatches product={product} /> : <p className="text-sm text-muted-foreground">Elige un producto para ver sus lotes.</p>}
+          {product ? (
+            <ProductBatches product={product} />
+          ) : (
+            <Card>
+              <EmptyState icon={Boxes} title="Elige un producto para ver sus lotes." />
+            </Card>
+          )}
         </>
       )}
       {tab === 'alerts' && <AlertsTab />}
@@ -64,7 +80,7 @@ export function InventoryPage({ navigate }: PageProps) {
 function AlertsTab() {
   const alerts = useLoad(() => call(api().inventory.alerts()), [])
   if (alerts.error) return <Alert>{alerts.error}</Alert>
-  return alerts.data ? <InventoryAlertsPanel alerts={alerts.data} /> : null
+  return alerts.data ? <InventoryAlertsPanel alerts={alerts.data} /> : <LoadingState label="Revisando alertas…" />
 }
 
 function ProductBatches({ product }: { product: ProductDto }) {
@@ -102,7 +118,11 @@ function ProductBatches({ product }: { product: ProductDto }) {
             </Tr>
           </THead>
           <TBody>
-            {batches.data?.length === 0 && <EmptyRow colSpan={8}>Sin lotes. Registra una entrada de mercancía.</EmptyRow>}
+            {batches.data?.length === 0 && (
+              <EmptyRow colSpan={8} icon={Boxes}>
+                Sin lotes. Registra una entrada de mercancía.
+              </EmptyRow>
+            )}
             {batches.data?.map((b) => (
               <Tr key={b.id}>
                 <Td>{b.lotNumber ?? <span className="text-muted-foreground">#{b.id}</span>}</Td>
@@ -225,7 +245,11 @@ function MovementsTable({ productId, version = 0 }: { productId: number | null; 
           </Tr>
         </THead>
         <TBody>
-          {movements.data?.length === 0 && <EmptyRow colSpan={7}>Sin movimientos.</EmptyRow>}
+          {movements.data?.length === 0 && (
+            <EmptyRow colSpan={7} icon={History}>
+              Sin movimientos.
+            </EmptyRow>
+          )}
           {movements.data?.map((m) => (
             <Tr key={m.id}>
               <Td className="whitespace-nowrap">{formatDateTime(m.createdAt)}</Td>

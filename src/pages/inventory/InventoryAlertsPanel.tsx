@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { AlertBatchDto, InventoryAlerts } from '@shared/types'
+import { CheckCircle2 } from 'lucide-react'
 import { Badge, Card, CardHeader, EmptyRow, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { formatDate, qty } from '@/lib/utils'
 
@@ -18,7 +19,11 @@ export function InventoryAlertsPanel({ alerts }: { alerts: InventoryAlerts }) {
             </Tr>
           </THead>
           <TBody>
-            {alerts.lowStock.length === 0 && <EmptyRow colSpan={3}>Sin productos con inventario bajo.</EmptyRow>}
+            {alerts.lowStock.length === 0 && (
+              <EmptyRow colSpan={3} icon={CheckCircle2}>
+                Sin productos con inventario bajo.
+              </EmptyRow>
+            )}
             {alerts.lowStock.map((l) => (
               <Tr key={l.productId}>
                 <Td>
@@ -63,7 +68,11 @@ function BatchAlertCard({ title, rows, empty, badge }: { title: string; rows: Al
           </Tr>
         </THead>
         <TBody>
-          {rows.length === 0 && <EmptyRow colSpan={5}>{empty}</EmptyRow>}
+          {rows.length === 0 && (
+            <EmptyRow colSpan={5} icon={CheckCircle2}>
+              {empty}
+            </EmptyRow>
+          )}
           {rows.map((b) => (
             <Tr key={b.batchId}>
               <Td>{b.productName}</Td>

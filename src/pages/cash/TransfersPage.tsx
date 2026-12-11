@@ -1,10 +1,11 @@
 import { useState } from 'react'
+import { CheckCircle2, Clock, Landmark } from 'lucide-react'
 import type { PaymentDto } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
 import { useSession } from '@/app/session'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Alert, Card, EmptyRow, Field, Input, PageHeader, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
+import { Alert, Badge, Card, CardHeader, EmptyRow, Field, Input, Kpi, LoadingState, PageHeader, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, call } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
 import { formatDateTime, money } from '@/lib/utils'
@@ -19,6 +20,8 @@ export function TransfersPage(_props: PageProps) {
   const [rejecting, setRejecting] = useState<PaymentDto | null>(null)
   const [reason, setReason] = useState('')
   const { busy, message, fields, run } = useAction()
+  const pendingCount = list.data?.length ?? 0
+  const pendingTotal = list.data?.reduce((sum, p) => sum + p.amount, 0) ?? 0
 
   const confirm = async (p: PaymentDto) => {
     const r = await run(() => call(api().payments.verify({ paymentId: p.id, decision: 'confirm' })), 'Transferencia confirmada')
@@ -43,7 +46,26 @@ export function TransfersPage(_props: PageProps) {
       <PageHeader title="Transferencias por verificar" description="Revisa en la banca que cada transferencia haya llegado antes de confirmarla." />
       {list.error && <Alert>{list.error}</Alert>}
       {message && !rejecting && <Alert>{message}</Alert>}
+      <div className="grid grid-cols-3 gap-3">
+        <Kpi
+          label="Transferencias pendientes"
+          value={list.data ? money(pendingTotal) : '—'}
+          accent={pendingCount > 0 ? 'warning' : 'neutral'}
+          size="lg"
+          icon={Clock}
+          hint={pendingCount > 0 ? 'Bloquean el corte de caja' : 'Nada por verificar'}
+        />
+        <Kpi label="Por verificar" value={list.data ? pendingCount : '—'} icon={Landmark} hint={pendingCount === 1 ? 'transferencia' : 'transferencias'} />
+        <Kpi
+          label="Estado del corte"
+          value={pendingCount > 0 ? 'Bloqueado' : 'Sin bloqueo'}
+          accent={pendingCount > 0 ? 'danger' : 'success'}
+          icon={CheckCircle2}
+          hint={pendingCount > 0 ? 'Confirma o rechaza cada una' : 'Ninguna transferencia lo detiene'}
+        />
+      </div>
       <Card>
+        <CardHeader title="Pendientes de verificar" description="Confirma solo lo que ya ves reflejado en la banca." />
         <Table>
           <THead>
             <Tr>
@@ -56,21 +78,36 @@ export function TransfersPage(_props: PageProps) {
             </Tr>
           </THead>
           <TBody>
-            {list.data?.length === 0 && <EmptyRow colSpan={6}>No hay transferencias pendientes.</EmptyRow>}
+            {list.loading && !list.data && (
+              <tr>
+                <td colSpan={6}>
+                  <LoadingState label="Consultando transferencias…" className="py-8" />
+                </td>
+              </tr>
+            )}
+            {list.data?.length === 0 && (
+              <EmptyRow colSpan={6} icon={CheckCircle2}>
+                No hay transferencias pendientes. Todo está verificado.
+              </EmptyRow>
+            )}
             {list.data?.map((p) => (
               <Tr key={p.id}>
-                <Td className="font-medium">{p.saleFolio}</Td>
-                <Td>{p.bankReference}</Td>
+                <Td className="font-medium tabular-nums">{p.saleFolio}</Td>
+                <Td>
+                  <Badge tone="muted" className="font-mono">
+                    {p.bankReference}
+                  </Badge>
+                </Td>
                 <Td>{formatDateTime(p.transferAt)}</Td>
                 <Td>{p.registeredByName}</Td>
-                <Td className="text-right tabular-nums">{money(p.amount)}</Td>
+                <Td className="text-right font-semibold tabular-nums">{money(p.amount)}</Td>
                 <Td className="text-right">
                   {can('payments.verify') && (
                     <div className="flex justify-end gap-1">
-                      <Button size="sm" onClick={() => void confirm(p)} disabled={busy}>
+                      <Button size="sm" variant="success" onClick={() => void confirm(p)} disabled={busy}>
                         Confirmar
                       </Button>
-                      <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setRejecting(p)} disabled={busy}>
+                      <Button size="sm" variant="ghost-danger" onClick={() => setRejecting(p)} disabled={busy}>
                         Rechazar
                       </Button>
                     </div>

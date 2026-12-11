@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Download, RefreshCw } from 'lucide-react'
+import { BarChart3, Download, RefreshCw } from 'lucide-react'
 import { centsToNumber, toCsv, type CsvCell } from '@shared/csv'
 import { fromBaseQty } from '@shared/units'
 import type { SalesReportDto } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
 import { useSession } from '@/app/session'
 import { Button } from '@/components/ui/button'
-import { Alert, Card, CardHeader, EmptyRow, Field, Input, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
+import { Alert, Card, CardHeader, EmptyRow, EmptyState, Field, Input, Kpi, PageHeader, Select, Table, TBody, Td, Th, THead, Tr, type KpiAccent } from '@/components/ui/primitives'
 import { api, call, errorMessage } from '@/lib/api'
 import { cn, formatDate, formatDateTime, getDisplayTimeZone, money, qty } from '@/lib/utils'
 
@@ -50,15 +50,8 @@ export function salesReportCsv(r: SalesReportDto): string {
   return toCsv(header!.map(String), body)
 }
 
-function Figure({ label, value, tone }: { label: string; value: string; tone?: 'good' | 'bad' }) {
-  return (
-    <div className="rounded-lg border bg-card p-4">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={cn('mt-1 text-xl font-semibold tabular-nums', tone === 'good' && 'text-emerald-600', tone === 'bad' && 'text-destructive')}>
-        {value}
-      </div>
-    </div>
-  )
+function Figure({ label, value, accent = 'neutral', size = 'sm' }: { label: string; value: string; accent?: KpiAccent; size?: 'sm' | 'md' }) {
+  return <Kpi label={label} value={value} accent={accent} size={size} />
 }
 
 /** RF-012: ventas y utilidad real por periodo y cajero, con exportación a CSV. */
@@ -179,14 +172,18 @@ export function ReportsPage(_props: PageProps) {
       </Card>
       {error && <Alert>{error}</Alert>}
       {notice && <Alert tone="success">{notice}</Alert>}
-      {!report && !error && <p className="text-sm text-muted-foreground">Elige el periodo y presiona Consultar.</p>}
+      {!report && !error && (
+        <Card>
+          <EmptyState icon={BarChart3} title="Elige el periodo y presiona Consultar." />
+        </Card>
+      )}
       {report && t && (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Figure label={`Ventas (${t.salesCount})`} value={money(t.gross)} />
-            <Figure label="Devoluciones" value={money(t.refunds)} />
-            <Figure label="Venta neta" value={money(t.net)} />
-            <Figure label="Utilidad" value={money(t.profit)} tone={t.profit < 0 ? 'bad' : 'good'} />
+          <div className="grid grid-cols-4 gap-3">
+            <Figure label={`Ventas (${t.salesCount})`} value={money(t.gross)} accent="primary" size="md" />
+            <Figure label="Devoluciones" value={money(t.refunds)} accent={t.refunds > 0 ? 'warning' : 'neutral'} size="md" />
+            <Figure label="Venta neta" value={money(t.net)} accent="primary" size="md" />
+            <Figure label="Utilidad" value={money(t.profit)} accent={t.profit < 0 ? 'danger' : 'success'} size="md" />
             <Figure label="Costo de lo vendido" value={money(t.cost)} />
             <Figure label="Descuentos" value={money(t.discounts)} />
             <Figure label={`Canceladas (${t.cancelledCount})`} value={money(t.cancelledTotal)} />

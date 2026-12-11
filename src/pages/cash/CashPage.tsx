@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { ArrowDownToLine, ArrowUpFromLine, Lock } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Banknote, History, Landmark, Lock, ReceiptText } from 'lucide-react'
 import type { CashSummaryDto } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
+import { useRefreshCashStatus } from '@/app/cash-status'
 import { useSession } from '@/app/session'
 import { MoneyInput, moneyValue } from '@/components/MoneyInput'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
-import { Alert, Badge, Card, CardHeader, EmptyRow, Field, Input, PageHeader, Table, TBody, Td, Textarea, Th, THead, Tr } from '@/components/ui/primitives'
+import { Alert, Badge, Card, CardHeader, EmptyRow, Field, Input, Kpi, LoadingState, PageHeader, Table, TBody, Td, Textarea, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, call, errorMessage } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
 import { cn, formatDateTime, money } from '@/lib/utils'
@@ -18,8 +19,10 @@ export function CashPage({ navigate }: PageProps) {
   const summary = useLoad(() => call(api().cash.summary()), [])
   const history = useLoad(() => (can('cash.open') || can('reports.global') ? call(api().cash.list({ limit: 30 })) : Promise.resolve([])), [])
   const [detail, setDetail] = useState<CashSummaryDto | null>(null)
+  const refreshCashStatus = useRefreshCashStatus()
 
   const reload = () => {
+    refreshCashStatus()
     void summary.reload()
     void history.reload()
   }
@@ -42,12 +45,13 @@ export function CashPage({ navigate }: PageProps) {
         actions={summary.data ? <Button variant="outline" onClick={() => navigate('pos')}>Ir al punto de venta</Button> : undefined}
       />
       {summary.error && <Alert>{summary.error}</Alert>}
+      {summary.loading && !summary.data && !summary.error && <LoadingState label="Consultando la caja…" className="py-8" />}
       {!summary.loading && !summary.data && (can('cash.open') ? <OpenRegisterCard onOpened={reload} /> : <Alert tone="info">No hay caja abierta.</Alert>)}
       {summary.data && <OpenRegisterView summary={summary.data} onChange={reload} />}
 
       {(history.data?.length ?? 0) > 0 && (
         <Card>
-          <CardHeader title="Sesiones de caja" />
+          <CardHeader title={<span className="flex items-center gap-2"><History className="size-4 text-muted-foreground" aria-hidden /> Sesiones de caja</span>} description="Últimas 30 aperturas y cortes." />
           <Table>
             <THead>
               <Tr>
@@ -70,7 +74,7 @@ export function CashPage({ navigate }: PageProps) {
                   <Td className="text-right tabular-nums">{r.totalSales === null ? '—' : money(r.totalSales)}</Td>
                   <Td className="text-right tabular-nums">{r.expectedCash === null ? '—' : money(r.expectedCash)}</Td>
                   <Td className="text-right tabular-nums">{r.countedCash === null ? '—' : money(r.countedCash)}</Td>
-                  <Td className={cn('text-right tabular-nums', r.difference ? 'text-destructive' : '')}>{r.difference === null ? '—' : money(r.difference)}</Td>
+                  <Td className={cn('text-right font-medium tabular-nums', r.difference ? 'text-destructive' : r.difference === 0 ? 'text-success' : '')}>{r.difference === null ? '—' : money(r.difference)}</Td>
                   <Td className="text-right">
                     <Button size="sm" variant="ghost" onClick={() => void openDetail(r.id)}>
                       Ver
@@ -122,32 +126,76 @@ function OpenRegisterCard({ onOpened }: { onOpened: () => void }) {
 
 function SummaryGrid({ summary }: { summary: CashSummaryDto }) {
   const r = summary.register
-  const items: Array<[string, number, string?]> = [
-    ['Fondo inicial', r.openingAmount],
-    ['Efectivo cobrado', summary.cashSales],
-    ['Entradas', summary.movementsIn],
-    ['Salidas', -summary.movementsOut],
-    ['Devoluciones en efectivo', -summary.cashRefunds],
-    ['Efectivo esperado', summary.expectedCash, 'font-semibold'],
-    ['Transferencias confirmadas', summary.confirmedTransfers],
-    ['Transferencias pendientes', summary.pendingTransfers],
-    [`Ventas (${summary.salesCount})`, summary.salesTotal, 'font-semibold']
+  const breakdown: Array<[string, number, 'add' | 'sub' | 'base']> = [
+    ['Fondo inicial', r.openingAmount, 'base'],
+    ['Efectivo cobrado', summary.cashSales, 'add'],
+    ['Entradas', summary.movementsIn, 'add'],
+    ['Salidas', summary.movementsOut, 'sub'],
+    ['Devoluciones en efectivo', summary.cashRefunds, 'sub']
   ]
+  const pending = summary.pendingTransfers
   return (
-    <div className="grid grid-cols-3 gap-3">
-      {items.map(([label, value, cls]) => (
-        <div key={label} className="rounded-md border px-3 py-2">
-          <div className="text-xs text-muted-foreground">{label}</div>
-          <div className={cn('text-lg tabular-nums', cls)}>{money(value)}</div>
+    <div className="space-y-3">
+      <div className="grid grid-cols-3 gap-3">
+        <Kpi label="Efectivo esperado" value={money(summary.expectedCash)} accent="primary" size="lg" icon={Banknote} hint="Lo que debe haber en la caja" />
+        <Kpi
+          label="Ventas totales"
+          value={money(summary.salesTotal)}
+          accent="success"
+          size="lg"
+          icon={ReceiptText}
+          hint={`${summary.salesCount} ${summary.salesCount === 1 ? 'venta' : 'ventas'}`}
+        />
+        <Kpi
+          label="Transferencias pendientes"
+          value={money(pending)}
+          accent={pending > 0 ? 'warning' : 'neutral'}
+          size="lg"
+          icon={Landmark}
+          hint={pending > 0 ? 'Verifícalas antes del corte' : 'Sin pendientes por verificar'}
+        />
+      </div>
+      <div className="grid grid-cols-[3fr_2fr] gap-3">
+        <div className="rounded-lg border bg-card">
+          <div className="border-b px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Cuadre de efectivo</div>
+          <dl className="divide-y text-sm">
+            {breakdown.map(([label, value, kind]) => (
+              <div key={label} className="flex items-center justify-between px-4 py-1.5">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className={cn('tabular-nums', kind === 'sub' && value > 0 && 'text-destructive')}>
+                  {kind === 'add' ? '+ ' : kind === 'sub' ? '− ' : ''}
+                  {money(value)}
+                </dd>
+              </div>
+            ))}
+            <div className="flex items-center justify-between bg-primary-soft px-4 py-2 font-semibold">
+              <dt>Efectivo esperado</dt>
+              <dd className="tabular-nums text-primary">{money(summary.expectedCash)}</dd>
+            </div>
+          </dl>
         </div>
-      ))}
+        <div className="rounded-lg border bg-card">
+          <div className="border-b px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Transferencias</div>
+          <dl className="divide-y text-sm">
+            <div className="flex items-center justify-between px-4 py-1.5">
+              <dt className="text-muted-foreground">Confirmadas</dt>
+              <dd className="tabular-nums">{money(summary.confirmedTransfers)}</dd>
+            </div>
+            <div className="flex items-center justify-between px-4 py-1.5">
+              <dt className="text-muted-foreground">Pendientes</dt>
+              <dd className={cn('tabular-nums', pending > 0 && 'font-semibold text-warning')}>{money(pending)}</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
     </div>
   )
 }
 
 function MovementsTable({ summary }: { summary: CashSummaryDto }) {
   return (
-    <Table className="mt-3">
+    <div className="mt-3 overflow-hidden rounded-lg border">
+    <Table>
       <THead>
         <Tr>
           <Th>Hora</Th>
@@ -158,7 +206,11 @@ function MovementsTable({ summary }: { summary: CashSummaryDto }) {
         </Tr>
       </THead>
       <TBody>
-        {summary.movements.length === 0 && <EmptyRow colSpan={5}>Sin entradas ni salidas de efectivo.</EmptyRow>}
+        {summary.movements.length === 0 && (
+          <EmptyRow colSpan={5} icon={ArrowDownToLine}>
+            Sin entradas ni salidas de efectivo en este turno.
+          </EmptyRow>
+        )}
         {summary.movements.map((m) => (
           <Tr key={m.id}>
             <Td>{formatDateTime(m.createdAt)}</Td>
@@ -170,6 +222,7 @@ function MovementsTable({ summary }: { summary: CashSummaryDto }) {
         ))}
       </TBody>
     </Table>
+    </div>
   )
 }
 

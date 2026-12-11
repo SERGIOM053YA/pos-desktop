@@ -3,7 +3,7 @@ import type { AppSettings } from '@shared/settings'
 import type { PageProps } from '@/app/Shell'
 import { useSession } from '@/app/session'
 import { Button } from '@/components/ui/button'
-import { Alert, Card, CardHeader, Field, Input, PageHeader, Select } from '@/components/ui/primitives'
+import { Alert, Card, CardHeader, Field, Input, LoadingState, PageHeader, Select } from '@/components/ui/primitives'
 import { api, call } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
 
@@ -19,7 +19,14 @@ export function SettingsPage(_props: PageProps) {
     if (settings.data) setDraft(settings.data)
   }, [settings.data])
 
-  if (!draft) return settings.error ? <Alert>{settings.error}</Alert> : null
+  if (!draft) {
+    return (
+      <div className="max-w-3xl">
+        <PageHeader title="Configuración" description="Datos del negocio, ticket, caducidades y seguridad de acceso." />
+        {settings.error ? <Alert>{settings.error}</Alert> : <LoadingState label="Cargando configuración…" />}
+      </div>
+    )
+  }
 
   const business = draft['business.info']
   const setBusiness = (k: keyof typeof business, v: string) => setDraft({ ...draft, 'business.info': { ...business, [k]: v } })

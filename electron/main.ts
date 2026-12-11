@@ -134,6 +134,11 @@ function hardenSessions(): void {
   })
 }
 
+/** PKG-001: icono de la ventana y la barra de tareas (en el instalador va en resources/icon.ico). */
+function windowIconPath(): string {
+  return app.isPackaged ? join(process.resourcesPath, 'icon.ico') : join(app.getAppPath(), 'build', 'icon.ico')
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1366,
@@ -142,8 +147,9 @@ function createWindow(): void {
     minHeight: 680,
     show: false,
     title: 'POS Desktop',
+    icon: windowIconPath(),
     autoHideMenuBar: true,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#eef2f6',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

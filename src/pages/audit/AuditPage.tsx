@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, Download, Eye, Search } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Eye, FileSearch, Search } from 'lucide-react'
 import { toCsv } from '@shared/csv'
 import type { AuditQueryInput } from '@shared/schemas'
 import type { AuditEntryDto } from '@shared/types'
@@ -159,7 +159,11 @@ export function AuditPage(_props: PageProps) {
             </Tr>
           </THead>
           <TBody>
-            {page.data?.items.length === 0 && <EmptyRow colSpan={7}>No hay registros con esos filtros.</EmptyRow>}
+            {page.data?.items.length === 0 && (
+              <EmptyRow colSpan={7} icon={FileSearch}>
+                No hay registros con esos filtros.
+              </EmptyRow>
+            )}
             {page.data?.items.map((i) => (
               <Tr key={i.id}>
                 <Td className="whitespace-nowrap">{formatDateTime(i.createdAt)}</Td>
