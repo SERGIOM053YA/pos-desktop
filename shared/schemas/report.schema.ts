@@ -19,8 +19,8 @@ export const salesReportSchema = z
     ...rangeSchema,
     /** Solo con reports.global; sin él se fuerza el usuario actual. */
     userId: idSchema.nullish().transform((v) => v ?? null),
-    /** Bloque 4B: por omisión la tabla completa de «Más vendidos» (hasta 500 productos). */
-    topProducts: z.number().int().min(1).max(500).default(500)
+    /** Contrato previo: 20 por omisión. La pantalla de «Más vendidos» pide 500 (tabla completa). */
+    topProducts: z.number().int().min(1).max(500).default(20)
   })
   .refine(validRange, { message: 'La fecha inicial debe ser anterior o igual a la final', path: ['from'] })
   .refine(shortRange, { message: 'El periodo no puede superar un año', path: ['to'] })

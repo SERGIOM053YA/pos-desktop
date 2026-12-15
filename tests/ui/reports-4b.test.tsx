@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PermissionKey } from '@shared/permissions'
 import type { InventoryReportDto, SalesDetailDto, SalesReportDto } from '@shared/types'
 import { SessionProvider } from '@/app/session'
-import { compactMoney } from '@/pages/reports/charts'
-import { ReportsPage, reportTabs, topProductBars } from '@/pages/reports/ReportsPage'
+import { compactMoney, HBarChart } from '@/pages/reports/charts'
+import { fillDays, ReportsPage, reportTabs, topProductBars } from '@/pages/reports/ReportsPage'
 import { installFakeApi, SESSION } from './fake-api'
 
 const errors: unknown[][] = []
@@ -50,6 +50,7 @@ const REPORT: SalesReportDto = {
     { userId: 3, userName: 'Beto Cajero', ...fig, net: 1000, averageTicket: 1001 }
   ],
   topProducts: products,
+  topProductsTotal: 12,
   byPayment: [],
   registers: [
     {
@@ -156,6 +157,16 @@ describe('Bloque 4B · utilidades de gráficos', () => {
     expect(compactMoney(1_250_000)).toBe('$12.5 mil')
     expect(compactMoney(250_000_000)).toBe('$2.5 M')
     expect(compactMoney(-1_150_000)).toBe('-$11.5 mil')
+    expect(compactMoney(99_995)).toBe('$1 mil')
+    expect(compactMoney(95_000)).toBe('$950')
+    expect(compactMoney(99_999_999)).toBe('$1 M')
+    expect(fillDays('2026-12-08', '2026-12-11', [{ day: '2026-12-10', net: 500 }])).toEqual([
+      { day: '2026-12-08', value: 0 },
+      { day: '2026-12-09', value: 0 },
+      { day: '2026-12-10', value: 500 },
+      { day: '2026-12-11', value: 0 }
+    ])
+    expect(fillDays('2025-12-09', '2026-12-09', [])).toHaveLength(366)
     const byAmount = topProductBars(products, 'amount')
     expect(byAmount).toHaveLength(10)
     expect(byAmount[0]!.label).toBe('Producto 01')
@@ -170,6 +181,29 @@ describe('Bloque 4B · utilidades de gráficos', () => {
   })
 })
 
+/** Anchos (%) de las barras de un gráfico horizontal, en orden. */
+const widths = (chart: HTMLElement) =>
+  [...chart.querySelectorAll<HTMLElement>('[aria-hidden] > span')].map((el) => Number.parseFloat(el.style.width))
+
+describe('Bloque 4B · gráfico de barras', () => {
+  it('barras proporcionales al valor y negativas en rojo', () => {
+    render(
+      <HBarChart
+        label="Prueba"
+        data={[
+          { key: 1, label: 'Uno', value: 200, display: '$2.00' },
+          { key: 2, label: 'Dos', value: -50, display: '-$0.50' }
+        ]}
+      />
+    )
+    const chart = screen.getByRole('img', { name: 'Prueba' })
+    expect(widths(chart)).toEqual([100, 25])
+    const bars = [...chart.querySelectorAll<HTMLElement>('[aria-hidden] > span')]
+    expect(bars[0]!.className).toContain('bg-primary')
+    expect(bars[1]!.className).toContain('bg-destructive')
+  })
+})
+
 describe('Bloque 4B · ReportsPage', () => {
   it('resumen con tendencia; vendedores con comparativa y ticket promedio; más vendidos con métrica; cortes expandibles; exportar .xlsx', async () => {
     const { calls } = installFakeApi({ 'reports.sales': () => REPORT, 'reports.exportExcel': () => 'C:\\Docs\\reporte.xlsx' })
@@ -179,6 +213,9 @@ describe('Bloque 4B · ReportsPage', () => {
     await screen.findByText('Tendencia de ventas netas')
     const trend = screen.getByRole('img', { name: 'Tendencia de ventas netas por día' })
     expect(within(trend).getByTitle('10/12: -$115.00')).toBeTruthy()
+    // Del 1 al 10 de diciembre: los días sin movimiento aparecen en cero.
+    expect(within(trend).getByTitle('05/12: $0.00')).toBeTruthy()
+    expect(trend.querySelectorAll('[title]')).toHaveLength(10)
 
     openTab('Vendedores')
     const comparison = screen.getByRole('img', { name: 'Venta neta por vendedor' })
@@ -189,7 +226,7 @@ describe('Bloque 4B · ReportsPage', () => {
     expect(await screen.findByText('Reporte guardado en C:\\Docs\\reporte.xlsx')).toBeTruthy()
     expect(calls.find((c) => c.path === 'reports.exportExcel')!.input).toEqual({
       view: 'cashiers',
-      filters: { from: '2026-12-01', to: '2026-12-10', userId: null }
+      filters: { from: '2026-12-01', to: '2026-12-10', userId: null, topProducts: 500 }
     })
 
     openTab('Más vendidos')
@@ -197,12 +234,18 @@ describe('Bloque 4B · ReportsPage', () => {
     expect(chart().getAttribute('aria-label')).toBe('Top 10 por importe')
     expect(within(chart()).getAllByText(/^Producto/)).toHaveLength(10)
     expect(within(chart()).getAllByText(/^Producto/)[0]!.textContent).toBe('Producto 01')
+    // Por importe: 12000 es el máximo; el segundo (11000) mide 91.67 %.
+    expect(widths(chart())[0]).toBe(100)
+    expect(widths(chart())[1]).toBeCloseTo(91.67, 1)
     expect(screen.getByText('Todos los productos (12)')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Unidades' }))
     expect(screen.getByRole('button', { name: 'Unidades' }).getAttribute('aria-pressed')).toBe('true')
     expect(chart().getAttribute('aria-label')).toBe('Top 10 por unidades')
     expect(within(chart()).getAllByText(/^Producto/)[0]!.textContent).toBe('Producto 12')
     expect(within(chart()).getByText('90 kg')).toBeTruthy()
+    // Por unidades: 90 kg es el máximo; 12 piezas miden 13.33 %, no el ancho por importe.
+    expect(widths(chart())[0]).toBe(100)
+    expect(widths(chart())[1]).toBeCloseTo(13.33, 1)
 
     openTab('Cortes de caja')
     expect(screen.queryByText('Fondo inicial')).toBeNull()
@@ -273,6 +316,15 @@ describe('Bloque 4B · ReportsPage', () => {
     })
   })
 
+  it('avisa cuando «Más vendidos» no trae todos los productos del periodo', async () => {
+    installFakeApi({ 'reports.sales': () => ({ ...REPORT, topProductsTotal: 640 }) })
+    renderPage(['reports.global'])
+    consult()
+    await screen.findByText('Tendencia de ventas netas')
+    openTab('Más vendidos')
+    expect(screen.getByText('Primeros 12 de 640 productos')).toBeTruthy()
+  })
+
   it('reports.own: sin Cortes ni Inventario; vendedores sin comparativa; errores de exportación visibles', async () => {
     const own = { ...REPORT, userId: 2, userName: 'Ana Vendedora', byCashier: [REPORT.byCashier[0]!], registers: [] }
     const { calls } = installFakeApi({
@@ -286,7 +338,7 @@ describe('Bloque 4B · ReportsPage', () => {
     expect(screen.queryByRole('tab', { name: 'Inventario' })).toBeNull()
     consult()
     await screen.findByText('Tendencia de ventas netas')
-    expect(calls.find((c) => c.path === 'reports.sales')!.input).toEqual({ from: expect.any(String), to: expect.any(String), userId: null })
+    expect(calls.find((c) => c.path === 'reports.sales')!.input).toEqual({ from: expect.any(String), to: expect.any(String), userId: null, topProducts: 500 })
     openTab('Vendedores')
     expect(screen.queryByRole('img', { name: 'Venta neta por vendedor' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }))

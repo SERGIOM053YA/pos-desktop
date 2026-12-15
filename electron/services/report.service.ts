@@ -1,4 +1,4 @@
-import { averageCents, bigDivRoundHalfUp, lineAmount, mulDivRoundHalfUp, sumCents } from '@shared/money'
+import { averageCents, bigDivRoundHalfUp, lineAmount, MoneyError, mulDivRoundHalfUp, sumCents } from '@shared/money'
 import { INVENTORY_REPORT_PERMISSIONS } from '@shared/permissions'
 import { inventoryReportSchema, salesDetailSchema, salesReportSchema } from '@shared/schemas'
 import type {
@@ -18,7 +18,7 @@ import type { ReportRefundMovement, ReportRepository, ReportScope } from '../dat
 import { addDays, localDate, startOfLocalDayUtc } from '../lib/time'
 import type { AccessService, Actor } from './access.service'
 import type { ServiceContext } from './context'
-import { forbidden } from './errors'
+import { AppError, forbidden } from './errors'
 import type { SettingsService } from './settings.service'
 
 const emptyFigures = (): ReportFigures => ({ salesCount: 0, gross: 0, discounts: 0, refunds: 0, net: 0, cost: 0, profit: 0 })
@@ -94,9 +94,17 @@ export class ReportService {
     return userId === null ? null : (this.ctx.repos.users.findById(userId)?.fullName ?? null)
   }
 
+  /**
+   * Ronda 2 (ALTO 1): los cortes de caja suman todo lo cobrado en la caja, de cualquier cajero, así que
+   * solo se entregan con reports.global. Con reports.own no hay cortes (ni en pantalla ni en Excel).
+   */
+  requireGlobal(actorId: number): Actor {
+    return this.access.require(actorId, 'reports.global')
+  }
+
   sales(actorId: number, input: unknown): SalesReportDto {
     const data = salesReportSchema.parse(input)
-    const { scope, tz } = this.salesScope(actorId, data)
+    const { actor, scope, tz } = this.salesScope(actorId, data)
     const userId = scope.userId
     const day = (iso: string) => localDate(new Date(iso), tz)
 
@@ -151,10 +159,10 @@ export class ReportService {
       const p = products.get(productId)
       if (p) p.cost -= restocked
     }
-    const topProducts = [...products.values()]
+    const ranked = [...products.values()]
       .map((p) => ({ ...p, profit: p.net - p.cost }))
       .sort((a, b) => b.net - a.net || a.productName.localeCompare(b.productName))
-      .slice(0, data.topProducts)
+    const topProducts = ranked.slice(0, data.topProducts)
 
     const byPayment: ReportPaymentRow[] = (['cash', 'transfer'] as const).map((method) => ({
       method,
@@ -186,8 +194,9 @@ export class ReportService {
       byDay: days,
       byCashier: cashiers,
       topProducts,
+      topProductsTotal: ranked.length,
       byPayment,
-      registers: this.repo.registers(scope)
+      registers: actor.permissions.has('reports.global') ? this.repo.registers(scope) : []
     }
   }
 
@@ -249,12 +258,21 @@ export class ReportService {
     const data = inventoryReportSchema.parse(input ?? {})
     const today = localDate(this.ctx.clock.now(), this.settings.get('app.timezone'))
     const until = addDays(today, data.expiryDays)
-    const all: InventoryReportRow[] = this.repo.inventory(today, until, data.categoryId).map(({ costRaw, expiredCostRaw, ...r }) => {
-      const costValue = bigDivRoundHalfUp(costRaw, r.factor)
-      const saleValue = mulDivRoundHalfUp(r.stock, r.salePrice, r.factor)
-      const status: InventoryStockStatus = r.stock <= 0 ? 'out' : r.stock <= r.minStock ? 'low' : 'ok'
-      return { ...r, status, costValue, saleValue, margin: saleValue - costValue, expiredCostValue: bigDivRoundHalfUp(expiredCostRaw, r.factor) }
-    })
+    let all: InventoryReportRow[]
+    try {
+      all = this.repo.inventory(today, until, data.categoryId).map(({ costRaw, expiredCostRaw, ...r }) => {
+        const costValue = bigDivRoundHalfUp(costRaw, r.factor)
+        const saleValue = mulDivRoundHalfUp(r.stock, r.salePrice, r.factor)
+        const status: InventoryStockStatus = r.stock <= 0 ? 'out' : r.stock <= r.minStock ? 'low' : 'ok'
+        return { ...r, status, costValue, saleValue, margin: saleValue - costValue, expiredCostValue: bigDivRoundHalfUp(expiredCostRaw, r.factor) }
+      })
+    } catch (error) {
+      // Ronda 2: un desborde (Σ fuera de 64 bits o importe fuera de entero seguro) es un error controlado.
+      if (error instanceof RangeError || error instanceof MoneyError) {
+        throw new AppError('CONFLICT', 'La valorización del inventario excede el rango que se puede calcular con exactitud. Revisa cantidades y costos capturados.')
+      }
+      throw error
+    }
     const rows = all.filter((r) => (data.stockStatus === 'all' ? true : data.stockStatus === 'out' ? r.status === 'out' : r.status !== 'ok'))
     const costValue = sumCents(rows.map((r) => r.costValue))
     const saleValue = sumCents(rows.map((r) => r.saleValue))

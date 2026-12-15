@@ -80,6 +80,21 @@ export function reportTabs(can: (p: PermissionKey) => boolean): TabDef[] {
   return tabs.filter((t): t is TabDef => t !== false)
 }
 
+/** «Más vendidos» pide la tabla completa (máximo que acepta el Main). */
+export const TOP_PRODUCTS_LIMIT = 500
+
+/** Días YYYY-MM-DD de un rango inclusivo, con 0 en los días sin movimiento (el eje de la tendencia no se salta días). */
+export function fillDays(from: string, to: string, values: Array<{ day: string; net: number }>): Array<{ day: string; value: number }> {
+  const byDay = new Map(values.map((v) => [v.day, v.net]))
+  const out: Array<{ day: string; value: number }> = []
+  const end = Date.parse(`${to}T00:00:00Z`)
+  for (let t = Date.parse(`${from}T00:00:00Z`), guard = 0; t <= end && guard < 400; t += 86_400_000, guard++) {
+    const day = new Date(t).toISOString().slice(0, 10)
+    out.push({ day, value: byDay.get(day) ?? 0 })
+  }
+  return out
+}
+
 /** Cantidad en unidad comercial (kg, l, piezas), solo para ordenar y graficar unidades. */
 const commercialQty = (base: number, factor: number) => base / factor
 
@@ -160,7 +175,7 @@ export function ReportsPage(_props: PageProps) {
         setDetail(r)
         learnCashiers(r.tickets)
       } else {
-        const r = await call(api().reports.sales({ from, to, userId: global ? userId : null }))
+        const r = await call(api().reports.sales({ from, to, userId: global ? userId : null, topProducts: TOP_PRODUCTS_LIMIT }))
         setReport(r)
         learnCashiers(r.byCashier)
       }
@@ -193,7 +208,7 @@ export function ReportsPage(_props: PageProps) {
     if (tab === 'salesDetail') {
       return detail ? { view: 'salesDetail', filters: { from: detail.from, to: detail.to, userId: global ? detail.userId : null, status: detail.status } } : null
     }
-    return report ? { view: tab, filters: { from: report.from, to: report.to, userId: global ? report.userId : null } } : null
+    return report ? { view: tab, filters: { from: report.from, to: report.to, userId: global ? report.userId : null, topProducts: TOP_PRODUCTS_LIMIT } } : null
   }
 
   const exportExcel = async () => {
@@ -323,7 +338,7 @@ export function ReportsPage(_props: PageProps) {
 
           <Card>
             <CardHeader title="Tendencia de ventas netas" description="Venta neta por día (cobrado menos devoluciones)." />
-            <TrendChart label="Tendencia de ventas netas por día" points={report.byDay.map((d) => ({ day: d.day, value: d.net }))} />
+            <TrendChart label="Tendencia de ventas netas por día" points={fillDays(report.from, report.to, report.byDay)} />
           </Card>
 
           <Card>
@@ -530,7 +545,14 @@ function TopProductsTab({ report }: { report: SalesReportDto }) {
         <HBarChart label={metric === 'amount' ? 'Top 10 por importe' : 'Top 10 por unidades'} data={topProductBars(report.topProducts, metric)} empty="Sin productos vendidos." />
       </Card>
       <Card>
-        <CardHeader title={`Todos los productos (${report.topProducts.length})`} description="Cantidad neta de devoluciones, ordenados por venta neta." />
+        <CardHeader
+          title={
+            report.topProductsTotal > report.topProducts.length
+              ? `Primeros ${report.topProducts.length} de ${report.topProductsTotal} productos`
+              : `Todos los productos (${report.topProducts.length})`
+          }
+          description="Cantidad neta de devoluciones, ordenados por venta neta."
+        />
         <ProductTable products={report.topProducts} />
       </Card>
     </>

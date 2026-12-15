@@ -215,9 +215,14 @@ export class ReportRepository {
   // Bloque 4B · ventas con detalle: tres consultas acotadas al mismo filtro (encabezados, pagos y líneas),
   // sin importar cuántos tickets haya. El servicio las agrupa en memoria.
 
+  /** Ronda 2: el estado viaja como parámetro (@status), nunca interpolado en el SQL. */
   private detailWhere(scope: ReportScope, status: SaleDetailStatus | null): string {
-    const statuses = status === null ? DETAIL_STATUSES : `('${status}')`
-    return `s.status IN ${statuses} AND s.completed_at >= @from AND s.completed_at < @to ${this.own(scope, 's.user_id')}`
+    const statuses = status === null ? `s.status IN ${DETAIL_STATUSES}` : 's.status = @status'
+    return `${statuses} AND s.completed_at >= @from AND s.completed_at < @to ${this.own(scope, 's.user_id')}`
+  }
+
+  private detailParams(scope: ReportScope, status: SaleDetailStatus | null) {
+    return status === null ? this.params(scope) : { ...this.params(scope), status }
   }
 
   detailTickets(scope: ReportScope, status: SaleDetailStatus | null): DetailTicketRow[] {
@@ -230,7 +235,7 @@ export class ReportRepository {
          WHERE ${this.detailWhere(scope, status)}
          ORDER BY s.completed_at, s.id`
       )
-      .all(this.params(scope)) as DetailTicketRow[]
+      .all(this.detailParams(scope, status)) as DetailTicketRow[]
   }
 
   detailPayments(scope: ReportScope, status: SaleDetailStatus | null): DetailPaymentRow[] {
@@ -242,7 +247,7 @@ export class ReportRepository {
          GROUP BY p.sale_id, p.method
          ORDER BY p.sale_id, p.method`
       )
-      .all(this.params(scope)) as DetailPaymentRow[]
+      .all(this.detailParams(scope, status)) as DetailPaymentRow[]
   }
 
   detailLines(scope: ReportScope, status: SaleDetailStatus | null): DetailLineRow[] {
@@ -258,7 +263,7 @@ export class ReportRepository {
          WHERE ${this.detailWhere(scope, status)}
          ORDER BY d.sale_id, d.id`
       )
-      .all(this.params(scope)) as DetailLineRow[]
+      .all(this.detailParams(scope, status)) as DetailLineRow[]
   }
 
   /**
@@ -288,7 +293,14 @@ export class ReportRepository {
     )
     stmt.safeIntegers(true)
     const params = categoryId === null ? { today, until } : { today, until, categoryId }
-    const rows = stmt.all(params) as Array<Record<string, unknown>>
+    let rows: Array<Record<string, unknown>>
+    try {
+      rows = stmt.all(params) as Array<Record<string, unknown>>
+    } catch (error) {
+      // Ronda 2: Σ qty × costo fuera de 64 bits se informa como error controlado, no como SqliteError.
+      if (error instanceof Error && /integer overflow/i.test(error.message)) throw new RangeError('Valorización fuera de rango')
+      throw error
+    }
     const num = (v: unknown): number => {
       const n = Number(v as bigint)
       if (!Number.isSafeInteger(n)) throw new RangeError('Cantidad fuera de rango')

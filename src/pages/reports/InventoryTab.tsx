@@ -114,42 +114,51 @@ export function InventoryTab({
           <Card>
             <CardHeader
               title="Existencias valorizadas"
-              description={`Al ${report.today}. Valor a costo con el costo real de cada lote vigente; lo caducado no cuenta en el stock vendible.`}
+              description={`Al ${report.today}. Valor a costo con el costo real de cada lote vigente. «Por caducar» ya está incluido en el stock vendible; lo caducado no cuenta y solo puede salir como merma.`}
             />
             <Table>
               <THead>
                 <Tr>
                   <Th>Producto</Th>
-                  <Th>Categoría</Th>
                   <Th className="text-right">Stock vendible</Th>
-                  <Th className="text-right">Mínimo</Th>
                   <Th>Estado</Th>
                   <Th className="text-right">Valor costo</Th>
                   <Th className="text-right">Valor venta</Th>
-                  <Th className="text-right">Margen</Th>
-                  <Th className="text-right">Por caducar ({report.expiryDays} d)</Th>
-                  <Th className="text-right">Caducado</Th>
+                  <Th className="hidden text-right xl:table-cell">Margen</Th>
+                  <Th className="text-right" title="Incluido en el stock vendible: todavía se puede vender">
+                    Por caducar ({report.expiryDays} d)
+                  </Th>
+                  <Th className="text-right" title="No cuenta en el stock vendible: solo puede salir como merma">
+                    Caducado
+                  </Th>
                 </Tr>
               </THead>
               <TBody>
-                {report.rows.length === 0 && <EmptyRow colSpan={10}>Sin productos con esos filtros.</EmptyRow>}
+                {report.rows.length === 0 && <EmptyRow colSpan={8}>Sin productos con esos filtros.</EmptyRow>}
                 {report.rows.map((p) => (
                   <Tr key={p.productId}>
-                    <Td>
+                    <Td className="min-w-32">
                       <div className="font-medium">{p.productName}</div>
-                      <div className="text-xs text-muted-foreground">{p.internalCode}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {p.internalCode}
+                        {p.categoryName ? ` · ${p.categoryName}` : ''}
+                      </div>
                     </Td>
-                    <Td>{p.categoryName ?? '—'}</Td>
-                    <Td className="text-right tabular-nums">{qty(p.stock, p.factor, p.baseUnit, p.unitCode)}</Td>
-                    <Td className="text-right tabular-nums">{qty(p.minStock, p.factor, p.baseUnit, p.unitCode)}</Td>
+                    <Td className="whitespace-nowrap text-right tabular-nums">
+                      <div>{qty(p.stock, p.factor, p.baseUnit, p.unitCode)}</div>
+                      <div className="text-xs text-muted-foreground">mín. {qty(p.minStock, p.factor, p.baseUnit, p.unitCode)}</div>
+                    </Td>
                     <Td>
                       <Badge tone={STOCK_TONE[p.status]}>{STOCK_LABEL[p.status]}</Badge>
                     </Td>
-                    <Td className="text-right tabular-nums">{money(p.costValue)}</Td>
-                    <Td className="text-right tabular-nums">{money(p.saleValue)}</Td>
-                    <Td className={cn('text-right tabular-nums', p.margin < 0 && 'text-destructive')}>{money(p.margin)}</Td>
-                    <Td className="text-right tabular-nums">{p.expiringQty > 0 ? qty(p.expiringQty, p.factor, p.baseUnit, p.unitCode) : '—'}</Td>
-                    <Td className={cn('text-right tabular-nums', p.expiredQty > 0 && 'text-destructive')}>
+                    <Td className="whitespace-nowrap text-right tabular-nums">{money(p.costValue)}</Td>
+                    <Td className="whitespace-nowrap text-right tabular-nums">
+                      <div>{money(p.saleValue)}</div>
+                      <div className={cn('text-xs text-muted-foreground xl:hidden', p.margin < 0 && 'text-destructive')}>margen {money(p.margin)}</div>
+                    </Td>
+                    <Td className={cn('hidden whitespace-nowrap text-right tabular-nums xl:table-cell', p.margin < 0 && 'text-destructive')}>{money(p.margin)}</Td>
+                    <Td className="whitespace-nowrap text-right tabular-nums">{p.expiringQty > 0 ? qty(p.expiringQty, p.factor, p.baseUnit, p.unitCode) : '—'}</Td>
+                    <Td className={cn('whitespace-nowrap text-right tabular-nums', p.expiredQty > 0 && 'text-destructive')}>
                       {p.expiredQty > 0 ? qty(p.expiredQty, p.factor, p.baseUnit, p.unitCode) : '—'}
                     </Td>
                   </Tr>

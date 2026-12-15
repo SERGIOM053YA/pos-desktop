@@ -560,7 +560,10 @@ export interface SalesReportDto {
   byDay: ReportDayRow[]
   byCashier: ReportCashierRow[]
   topProducts: ReportProductRow[]
+  /** Bloque 4B: cuántos productos tuvo el periodo antes de recortar a `topProducts` (para avisar si la tabla no está completa). */
+  topProductsTotal: number
   byPayment: ReportPaymentRow[]
+  /** Solo con reports.global (Bloque 4B, ronda 2): con reports.own siempre vacío. */
   registers: ReportRegisterRow[]
 }
 

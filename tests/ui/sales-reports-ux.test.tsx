@@ -110,6 +110,7 @@ const EMPTY_REPORT: SalesReportDto = {
   byDay: [],
   byCashier: [{ userId: 9, userName: 'Cajero del periodo', salesCount: 1, gross: 0, discounts: 0, refunds: 0, net: 0, cost: 0, profit: 0, averageTicket: 0 }],
   topProducts: [],
+  topProductsTotal: 0,
   byPayment: [],
   registers: []
 }

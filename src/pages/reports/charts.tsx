@@ -11,12 +11,19 @@ import { cn } from '@/lib/utils'
 export function compactMoney(cents: number): string {
   const sign = cents < 0 ? '-' : ''
   const pesos = Math.abs(cents) / 100
-  if (pesos >= 1_000_000) return `${sign}$${trim(pesos / 1_000_000)} M`
-  if (pesos >= 1_000) return `${sign}$${trim(pesos / 1_000)} mil`
-  return `${sign}$${trim(pesos)}`
+  const scales: Array<[number, string]> = [
+    [1, ''],
+    [1_000, ' mil'],
+    [1_000_000, ' M']
+  ]
+  let i = pesos >= 1_000_000 ? 2 : pesos >= 1_000 ? 1 : 0
+  // Si al redondear la cifra llega a 1000, sube de escala: $999.95 → "$1 mil", no "$1000".
+  while (i < scales.length - 1 && round(pesos / scales[i]![0]) >= 1000) i++
+  const [size, suffix] = scales[i]!
+  return `${sign}$${round(pesos / size)}${suffix}`
 }
 
-const trim = (n: number) => (n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10))
+const round = (n: number) => (n >= 100 ? Math.round(n) : Math.round(n * 10) / 10)
 
 export interface BarDatum {
   key: string | number
@@ -35,7 +42,7 @@ export function HBarChart({ data, label, empty = 'Sin datos para graficar.' }: {
       {data.map((d) => {
         const pct = Math.max(0, Math.min(100, (Math.abs(d.value) / max) * 100))
         return (
-          <div key={d.key} className="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)_auto] items-center gap-2 text-sm" title={`${d.label}: ${d.display}`}>
+          <div key={d.key} className="grid grid-cols-[minmax(0,16rem)_minmax(0,1fr)_auto] items-center gap-2 text-sm" title={`${d.label}: ${d.display}`}>
             <span className="truncate text-foreground">{d.label}</span>
             <span className="h-4 rounded bg-muted" aria-hidden>
               <span className={cn('block h-4 rounded', d.value < 0 ? 'bg-destructive' : 'bg-primary')} style={{ width: `${pct}%` }} />
@@ -91,7 +98,7 @@ export function TrendChart({ points, label }: { points: TrendPoint[]; label: str
           })}
         </div>
       </div>
-      <div className="ml-18 flex gap-px pl-2 text-[11px] text-muted-foreground" aria-hidden>
+      <div className="ml-18 flex gap-px text-[11px] text-muted-foreground" aria-hidden>
         {points.map((p, i) => (
           <span key={p.day} className="min-w-0 flex-1 overflow-visible whitespace-nowrap">
             {i % labelEvery === 0 ? shortDay(p.day) : ''}

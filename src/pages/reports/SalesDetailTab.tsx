@@ -39,10 +39,8 @@ export function SalesDetailTab({ report }: { report: SalesDetailDto }) {
           <THead>
             <Tr>
               <Th>Folio</Th>
-              <Th>Fecha</Th>
-              <Th>Cajero</Th>
-              <Th>Estado</Th>
-              <Th>Pago</Th>
+              <Th>Fecha y cajero</Th>
+              <Th>Estado y pago</Th>
               <Th className="text-right">Cantidad</Th>
               <Th className="text-right">Precio</Th>
               <Th className="text-right">Descuento</Th>
@@ -50,32 +48,34 @@ export function SalesDetailTab({ report }: { report: SalesDetailDto }) {
             </Tr>
           </THead>
           <TBody>
-            {report.tickets.length === 0 && <EmptyRow colSpan={9}>Sin ventas en el periodo.</EmptyRow>}
+            {report.tickets.length === 0 && <EmptyRow colSpan={7}>Sin ventas en el periodo.</EmptyRow>}
             {report.tickets.map((k) => (
               <Fragment key={k.saleId}>
                 <Tr className="bg-slate-50/70">
-                  <Td className="font-medium">{k.folio ?? `#${k.saleId}`}</Td>
-                  <Td className="whitespace-nowrap">{formatDateTime(k.completedAt)}</Td>
-                  <Td>{k.userName}</Td>
+                  <Td className="whitespace-nowrap font-medium">{k.folio ?? `#${k.saleId}`}</Td>
+                  <Td>
+                    <div className="whitespace-nowrap">{formatDateTime(k.completedAt)}</div>
+                    <div className="text-xs text-muted-foreground">{k.userName}</div>
+                  </Td>
                   <Td>
                     <Badge tone={STATUS_TONE[k.status]}>{STATUS_LABEL[k.status]}</Badge>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{k.methods.map((m) => METHOD[m]).join(' + ') || '—'}</div>
                   </Td>
-                  <Td>{k.methods.map((m) => METHOD[m]).join(' + ') || '—'}</Td>
                   <Td />
                   <Td />
-                  <Td className="text-right tabular-nums">{money(k.discountTotal)}</Td>
-                  <Td className="text-right font-semibold tabular-nums">{money(k.total)}</Td>
+                  <Td className="whitespace-nowrap text-right tabular-nums">{money(k.discountTotal)}</Td>
+                  <Td className="whitespace-nowrap text-right font-semibold tabular-nums">{money(k.total)}</Td>
                 </Tr>
                 {k.lines.map((l) => (
                   <Tr key={l.saleDetailId}>
                     <Td />
-                    <Td colSpan={4} className="pl-6 text-muted-foreground">
+                    <Td colSpan={2} className="pl-6 text-muted-foreground">
                       {l.productName}
                     </Td>
-                    <Td className="text-right tabular-nums">{qty(l.qty, l.factor, l.baseUnit)}</Td>
-                    <Td className="text-right tabular-nums">{money(l.unitPrice)}</Td>
-                    <Td className="text-right tabular-nums">{money(l.discount)}</Td>
-                    <Td className="text-right tabular-nums">{money(l.lineTotal)}</Td>
+                    <Td className="whitespace-nowrap text-right tabular-nums">{qty(l.qty, l.factor, l.baseUnit)}</Td>
+                    <Td className="whitespace-nowrap text-right tabular-nums">{money(l.unitPrice)}</Td>
+                    <Td className="whitespace-nowrap text-right tabular-nums">{money(l.discount)}</Td>
+                    <Td className="whitespace-nowrap text-right tabular-nums">{money(l.lineTotal)}</Td>
                   </Tr>
                 ))}
               </Fragment>

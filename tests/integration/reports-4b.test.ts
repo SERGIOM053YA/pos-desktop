@@ -426,7 +426,9 @@ describe('Bloque 4B · reports:exportExcel', () => {
 
   it('reports.own: el .xlsx solo trae sus ventas; pedir a otro cajero o el inventario es FORBIDDEN', async () => {
     const f = { from: '2026-12-09', to: '2026-12-09' }
-    for (const view of ['salesDetail', 'cashiers', 'summary', 'topProducts', 'registers'] as const) {
+    // Ronda 2: los cortes de caja suman lo de todos los cajeros, así que con reports.own no se exportan.
+    expect(await codeOf(() => app.services.reportExport.build(sellerId, { view: 'registers', filters: f }))).toBe('FORBIDDEN')
+    for (const view of ['salesDetail', 'cashiers', 'summary', 'topProducts'] as const) {
       const wb = await read((await app.services.reportExport.build(sellerId, { view, filters: f })).buffer)
       wb.eachSheet((sheet) =>
         sheet.eachRow((row) =>

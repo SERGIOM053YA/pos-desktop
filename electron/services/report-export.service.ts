@@ -401,6 +401,8 @@ export class ReportExportService {
       sheets = salesDetailSheets(r, generated)
       stem = `${VIEW_FILE.salesDetail}-${r.from}-a-${r.to}`
     } else {
+      // Ronda 2 (ALTO 1): los cortes de caja solo con reports.global, igual que en pantalla.
+      if (req.view === 'registers') this.reports.requireGlobal(actorId)
       const r = this.reports.sales(actorId, req.filters)
       const builders = { summary: summarySheets, registers: registerSheets, cashiers: cashierSheets, topProducts: topProductSheets }
       sheets = builders[req.view](r, generated)

@@ -25,6 +25,7 @@ const REPORT: SalesReportDto = {
     { userId: 1, userName: 'Dueño', ...figures, salesCount: 0, averageTicket: 0 }
   ],
   topProducts: [{ productId: 7, productName: 'Jamón de pavo', factor: 1000, baseUnit: 'g', qty: 2000, net: 36000, cost: 32000, profit: 4000 }],
+  topProductsTotal: 1,
   byPayment: [
     { method: 'cash', confirmed: 52500, pending: 0, refunds: 2500 },
     { method: 'transfer', confirmed: 0, pending: 1000, refunds: 9000 }
@@ -110,7 +111,7 @@ describe('ReportsPage', () => {
     fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-12-10' } })
     fireEvent.click(screen.getByRole('button', { name: /Consultar/ }))
     expect(await screen.findByText('Productos más vendidos')).toBeTruthy()
-    expect(calls.find((c) => c.path === 'reports.sales')!.input).toEqual({ from: '2026-12-01', to: '2026-12-10', userId: null })
+    expect(calls.find((c) => c.path === 'reports.sales')!.input).toEqual({ from: '2026-12-01', to: '2026-12-10', userId: null, topProducts: 500 })
     expect(screen.getByText('Jamón de pavo')).toBeTruthy()
     expect(screen.getByText('2 kg')).toBeTruthy()
     expect(screen.getByText('Cortes de caja')).toBeTruthy()
