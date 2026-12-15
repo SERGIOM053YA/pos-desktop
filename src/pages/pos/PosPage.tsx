@@ -3,10 +3,11 @@ import { toast } from 'sonner'
 import { Ban, Banknote, Hand, ListRestart, Percent, ScanBarcode, ShoppingCart, Trash2, Wallet } from 'lucide-react'
 import type { DiscountSpec } from '@shared/pricing'
 import type { PaymentsInput } from '@shared/schemas'
-import type { HeldSaleDto, ProductDto } from '@shared/types'
+import type { HeldSaleDto, LowStockDto, ProductDto } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
 import { useCashStatus } from '@/app/cash-status'
 import { useSession } from '@/app/session'
+import { useStockAlerts } from '@/app/stock-alerts'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { ProductPicker } from '@/components/ProductPicker'
 import { Button } from '@/components/ui/button'
@@ -53,6 +54,7 @@ export function PosPage({ navigate }: PageProps) {
   const scanRef = useRef<HTMLInputElement>(null)
   const [heldCount, setHeldCount] = useState(0)
   const cashStatus = useCashStatus()
+  const stockAlerts = useStockAlerts()
   /** Sube tras cada venta, apartado o retoma para que el catálogo rápido traiga existencias frescas. */
   const [catalogVersion, setCatalogVersion] = useState(0)
 
@@ -160,6 +162,9 @@ export function PosPage({ navigate }: PageProps) {
         change: r.change,
         pending: r.sale.hasPendingTransfer
       })
+      // Bloque 4A: aviso discreto (no bloquea el cobro) y contador en vivo de la barra superior.
+      notifyLowStock(r.lowStock ?? [])
+      stockAlerts.refresh()
     } catch (e) {
       if (e instanceof ApiError && e.code === 'AUTHORIZATION_REQUIRED') {
         setPendingPayments(payments)
@@ -565,6 +570,21 @@ export function PosPage({ navigate }: PageProps) {
       />
     </div>
   )
+}
+
+/**
+ * Bloque 4A: tras confirmar una venta, aviso no bloqueante con los productos vendidos que quedaron en su
+ * existencia mínima o por debajo (existencia vigente, sin lotes caducados; lo calcula Main).
+ */
+export function notifyLowStock(items: LowStockDto[]): void {
+  if (items.length === 0) return
+  const names = items.slice(0, 3).map((l) => `«${l.productName}» (${qty(l.stock, l.factor, l.baseUnit)} de mín. ${qty(l.minStock, l.factor, l.baseUnit)})`)
+  const rest = items.length > 3 ? ` y ${items.length - 3} más` : ''
+  toast.warning(items.length === 1 ? 'Producto en stock mínimo' : 'Productos en stock mínimo', {
+    id: 'pos-low-stock',
+    description: `${names.join(', ')}${rest}.`,
+    duration: 8000
+  })
 }
 
 /**

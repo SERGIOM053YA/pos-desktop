@@ -1,12 +1,14 @@
+import { basename } from 'node:path'
 import { z } from 'zod'
 import { IPC } from '@shared/ipc'
+import { AppError } from '../services/errors'
 import type { HandlerDef, IpcDeps } from './handler'
 
 const categoriesQuery = z.object({ includeInactive: z.boolean().default(false) }).nullish()
 
-/** Unidades, categorías, productos y códigos de barras. */
-export function catalogHandlers({ services }: IpcDeps): HandlerDef[] {
-  const { catalog, products } = services
+/** Unidades, categorías, productos, códigos de barras, imágenes y exportación del catálogo. */
+export function catalogHandlers({ services, system }: IpcDeps): HandlerDef[] {
+  const { catalog, products, productExport } = services
   return [
     { channel: IPC.catalog.units, access: 'session', run: (c) => catalog.listUnits(c.userId!) },
     {
@@ -25,6 +27,34 @@ export function catalogHandlers({ services }: IpcDeps): HandlerDef[] {
     { channel: IPC.products.addBarcode, access: 'session', run: (c, i) => products.addBarcode(c.userId!, i) },
     { channel: IPC.products.generateBarcode, access: 'session', run: (c, i) => products.generateInternalBarcode(c.userId!, i) },
     { channel: IPC.products.removeBarcode, access: 'session', run: (c, i) => products.removeBarcode(c.userId!, i) },
-    { channel: IPC.products.setPrimaryBarcode, access: 'session', run: (c, i) => products.setPrimaryBarcode(c.userId!, i) }
+    { channel: IPC.products.setPrimaryBarcode, access: 'session', run: (c, i) => products.setPrimaryBarcode(c.userId!, i) },
+    // Bloque 4A · imágenes: la ruta del archivo la elige el diálogo nativo de Main; el Renderer nunca envía rutas.
+    {
+      channel: IPC.products.pickImage,
+      access: 'session',
+      run: async (c, i) => {
+        const productId = products.authorizeImagePick(c.userId!, i)
+        if (!system?.pickImageFile) throw new AppError('CONFLICT', 'Elegir imágenes no está disponible')
+        const source = await system.pickImageFile()
+        if (source === null) return null
+        return products.attachImage(c.userId!, productId, source)
+      }
+    },
+    { channel: IPC.products.removeImage, access: 'session', run: (c, i) => products.removeImage(c.userId!, i) },
+    { channel: IPC.products.discardImage, access: 'session', run: (c, i) => products.discardImage(c.userId!, i) },
+    // Bloque 4A · exportación a Excel: permiso de lectura de productos; el libro se arma solo en Main.
+    {
+      channel: IPC.products.exportExcel,
+      access: 'session',
+      run: async (c) => {
+        productExport.authorize(c.userId!)
+        if (!system?.saveExcelFile) throw new AppError('CONFLICT', 'Guardar archivos no está disponible')
+        const workbook = await productExport.build(c.userId!)
+        const path = await system.saveExcelFile(workbook.suggestedName, workbook.buffer)
+        if (path === null) return null
+        productExport.logExport(c.userId!, basename(path), workbook.rowCount, workbook.buffer.length)
+        return path
+      }
+    }
   ]
 }

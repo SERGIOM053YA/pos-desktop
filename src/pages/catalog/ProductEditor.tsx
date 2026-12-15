@@ -1,10 +1,12 @@
-import { useEffect, useState, type ChangeEvent } from 'react'
-import { Star, Trash2, Wand2 } from 'lucide-react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { ImagePlus, Star, Trash2, Wand2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { centsToInput, parseMoney } from '@shared/money'
 import type { BarcodeDto, ProductDetailDto, UnitDto } from '@shared/types'
 import { fromBaseQty, toBaseQty } from '@shared/units'
 import { useSession } from '@/app/session'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
+import { ProductThumb } from '@/components/ProductThumb'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Alert, Badge, Field, Input, Select, Textarea } from '@/components/ui/primitives'
@@ -74,6 +76,20 @@ export function ProductEditor({ productId, initialBarcode, onClose }: { productI
   const canEdit = can('products.manage')
   const canPrices = can('prices.manage')
   const canBarcodes = can('barcodes.manage')
+  const [stagedImage, setStagedImage] = useState<string | null>(null)
+  const [imageBusy, setImageBusy] = useState(false)
+  const [confirmRemoveImage, setConfirmRemoveImage] = useState(false)
+  // Imagen preparada para un alta que aún no se guarda: se descarta si el diálogo se cierra sin registrar.
+  const stagedRef = useRef<string | null>(null)
+
+  useEffect(
+    () => () => {
+      const pending = stagedRef.current
+      stagedRef.current = null
+      if (pending) void api().products.discardImage({ fileName: pending })
+    },
+    []
+  )
 
   useEffect(() => {
     if (productId === null) {
@@ -124,12 +140,17 @@ export function ProductEditor({ productId, initialBarcode, onClose }: { productI
               isPerishable: form.isPerishable,
               barcodes: form.barcode.trim() ? [{ code: form.barcode.trim(), type: form.barcodeType }] : [],
               generateInternalBarcode: form.generateInternalBarcode,
+              imageFileName: stagedImage,
               ...numbers
             })
           ),
         'Producto registrado'
       )
-      if (created) onClose(true)
+      if (created) {
+        // La imagen preparada ya pertenece al producto: no se descarta al cerrar.
+        stagedRef.current = null
+        onClose(true)
+      }
       return
     }
     const updated = await run(
@@ -169,6 +190,52 @@ export function ProductEditor({ productId, initialBarcode, onClose }: { productI
     }
   }
 
+  const replaceStaged = (fileName: string | null) => {
+    const previous = stagedRef.current
+    stagedRef.current = fileName
+    setStagedImage(fileName)
+    if (previous && previous !== fileName) void api().products.discardImage({ fileName: previous })
+  }
+
+  const pickImage = async () => {
+    setImageBusy(true)
+    try {
+      const picked = await call(api().products.pickImage({ productId }))
+      if (!picked) return
+      if (picked.product) {
+        setProduct(picked.product)
+        setChanged(true)
+        toast.success('Imagen actualizada')
+      } else {
+        replaceStaged(picked.fileName)
+      }
+    } catch (e) {
+      toast.error(`No se pudo cargar la imagen: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setImageBusy(false)
+    }
+  }
+
+  const removeImage = async () => {
+    if (!product) {
+      replaceStaged(null)
+      return
+    }
+    setImageBusy(true)
+    try {
+      const p = await call(api().products.removeImage({ productId: product.id }))
+      setProduct(p)
+      setChanged(true)
+      toast.success('Imagen quitada del producto')
+    } catch (e) {
+      toast.error(`No se pudo quitar la imagen: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setImageBusy(false)
+    }
+  }
+
+  const imagePath = product ? product.imagePath : stagedImage
+
   const err = (k: string) => localErrors[k] ?? fields[k]
   const readOnly = !canEdit
   const unitLabel = unit ? unit.name.toLowerCase() : ''
@@ -201,6 +268,27 @@ export function ProductEditor({ productId, initialBarcode, onClose }: { productI
       <div className="grid gap-4">
         {message && <Alert>{message}</Alert>}
         {product && !product.isActive && <Alert tone="warning">Producto inactivo: no puede agregarse a ventas nuevas.</Alert>}
+        <div className="flex items-center gap-4 rounded-lg border p-3" data-testid="product-image-section">
+          <ProductThumb imagePath={imagePath} name={form.name || 'producto'} className="size-20" />
+          <div className="flex flex-1 flex-col gap-2">
+            <div className="text-sm font-semibold">Imagen del producto</div>
+            <p className="text-xs text-muted-foreground">
+              PNG, JPG o WebP de hasta 5 MB.{product ? ' En un producto existente el cambio se guarda al instante.' : ''}
+            </p>
+            {canEdit && (
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={pickImage} disabled={imageBusy || busy}>
+                  <ImagePlus /> {imagePath ? 'Cambiar imagen' : 'Seleccionar imagen'}
+                </Button>
+                {imagePath && (
+                  <Button size="sm" variant="ghost" onClick={() => (product ? setConfirmRemoveImage(true) : void removeImage())} disabled={imageBusy || busy}>
+                    <X /> Quitar imagen
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
         <div className="grid grid-cols-3 gap-4">
           <Field label="Nombre" error={err('name')} className="col-span-2">
             <Input autoFocus value={form.name} onChange={set('name')} disabled={readOnly} />
@@ -314,6 +402,17 @@ export function ProductEditor({ productId, initialBarcode, onClose }: { productI
           )}
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmRemoveImage}
+        title="¿Quitar la imagen del producto?"
+        description="El producto se mostrará sin imagen en el catálogo y en el punto de venta. El cambio se guarda al instante."
+        confirmLabel="Quitar imagen"
+        onCancel={() => setConfirmRemoveImage(false)}
+        onConfirm={() => {
+          setConfirmRemoveImage(false)
+          void removeImage()
+        }}
+      />
     </Dialog>
   )
 }

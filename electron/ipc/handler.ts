@@ -45,6 +45,10 @@ export interface SystemActions {
   restartAfterRestore(): void
   /** Diálogo «Guardar como» y escritura del archivo; devuelve la ruta o null si se canceló. */
   saveTextFile?(suggestedName: string, content: string): Promise<string | null>
+  /** Bloque 4A: diálogo nativo para elegir una imagen PNG/JPG/WebP; null si se canceló. */
+  pickImageFile?(): Promise<string | null>
+  /** Bloque 4A: «Guardar como» de un libro de Excel (.xlsx); devuelve la ruta o null si se canceló. */
+  saveExcelFile?(suggestedName: string, content: Buffer): Promise<string | null>
 }
 
 /** Convierte cualquier error en un resultado uniforme sin filtrar detalles internos. */

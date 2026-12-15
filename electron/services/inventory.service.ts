@@ -1,5 +1,6 @@
+import { STOCK_ALERT_PERMISSIONS } from '@shared/permissions'
 import { adjustmentSchema, batchesQuerySchema, movementsQuerySchema, pagingSchema, stockReceiptSchema } from '@shared/schemas'
-import type { BatchDto, InventoryAlerts, MovementDto, ReceiptDto, ReceiptResult } from '@shared/types'
+import type { BatchDto, InventoryAlerts, LowStockDto, LowStockSummary, MovementDto, ReceiptDto, ReceiptResult } from '@shared/types'
 import type { BatchRow } from '../database/repositories/inventory.repository'
 import { addDays, localDate } from '../lib/time'
 import type { AccessService } from './access.service'
@@ -205,6 +206,24 @@ export class InventoryService {
       expired: this.ctx.repos.inventory.expired(today),
       depleted: this.ctx.repos.inventory.depleted(today, 50)
     }
+  }
+
+  /**
+   * Bloque 4A · contador en vivo de stock bajo: mismo cálculo que `alerts().lowStock` (existencia vigente,
+   * sin lotes caducados, solo productos activos), sin las consultas de lotes. Requiere inventory.view o products.view.
+   */
+  lowStockSummary(actorId: number): LowStockSummary {
+    this.access.requireAny(actorId, STOCK_ALERT_PERMISSIONS)
+    const today = this.today()
+    const items = this.ctx.repos.inventory.lowStock(today)
+    return { today, count: items.length, items }
+  }
+
+  /** Bloque 4A · de los productos indicados, los que están en stock bajo (para el aviso tras una venta). */
+  lowStockAmong(productIds: Iterable<number>): LowStockDto[] {
+    const ids = new Set(productIds)
+    if (ids.size === 0) return []
+    return this.ctx.repos.inventory.lowStock(this.today()).filter((l) => ids.has(l.productId))
   }
 
   movements(actorId: number, input: unknown): MovementDto[] {

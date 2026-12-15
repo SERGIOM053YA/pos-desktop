@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { BatchDto, ProductDto } from '@shared/types'
 import { toBaseQty } from '@shared/units'
 import { useSession } from '@/app/session'
+import { useStockAlerts } from '@/app/stock-alerts'
 import type { PageProps } from '@/app/Shell'
 import { ProductPicker } from '@/components/ProductPicker'
 import { Button } from '@/components/ui/button'
@@ -23,9 +24,10 @@ const MOVEMENT_LABEL: Record<string, string> = {
   waste: 'Merma'
 }
 
-export function InventoryPage({ navigate }: PageProps) {
+export function InventoryPage({ navigate, intent }: PageProps) {
   const { can } = useSession()
-  const [tab, setTab] = useState<'product' | 'alerts' | 'movements'>('product')
+  // Bloque 4A: el aviso de stock bajo abre directo la pestaña de alertas.
+  const [tab, setTab] = useState<'product' | 'alerts' | 'movements'>(intent?.inventoryTab ?? 'product')
   const [product, setProduct] = useState<ProductDto | null>(null)
 
   return (
@@ -85,6 +87,7 @@ function AlertsTab() {
 
 function ProductBatches({ product }: { product: ProductDto }) {
   const { can } = useSession()
+  const stockAlerts = useStockAlerts()
   const [includeClosed, setIncludeClosed] = useState(false)
   const [adjusting, setAdjusting] = useState<BatchDto | null>(null)
   const [version, setVersion] = useState(0)
@@ -161,7 +164,11 @@ function ProductBatches({ product }: { product: ProductDto }) {
           product={product}
           onClose={(changed) => {
             setAdjusting(null)
-            if (changed) setVersion((v) => v + 1)
+            if (changed) {
+              setVersion((v) => v + 1)
+              // Bloque 4A: un ajuste o merma puede cambiar el contador de stock bajo de la barra superior.
+              stockAlerts.refresh()
+            }
           }}
         />
       )}

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
-import type { AppSettings } from '@shared/settings'
+import { widthForPaper, type AppSettings } from '@shared/settings'
+import type { TicketPaperSize } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
 import { useSession } from '@/app/session'
 import { Button } from '@/components/ui/button'
 import { Alert, Card, CardHeader, Field, Input, LoadingState, PageHeader, Select } from '@/components/ui/primitives'
 import { api, call } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
+
+const parsePaper = (value: string): TicketPaperSize => (value === '58mm' || value === 'letter' ? value : '80mm')
 
 /** RF-016: datos del negocio, ticket, caducidades y seguridad de acceso. */
 export function SettingsPage(_props: PageProps) {
@@ -65,10 +68,17 @@ export function SettingsPage(_props: PageProps) {
           <Field label="Pie del ticket" className="col-span-2">
             <Input value={business.ticketFooter} onChange={(e) => setBusiness('ticketFooter', e.target.value)} />
           </Field>
-          <Field label="Ancho del ticket">
-            <Select value={draft['ticket.width_mm']} onChange={(e) => setDraft({ ...draft, 'ticket.width_mm': Number(e.target.value) === 58 ? 58 : 80 })}>
-              <option value={80}>80 mm</option>
-              <option value={58}>58 mm</option>
+          <Field label="Tamaño de papel del ticket">
+            <Select
+              value={draft['ticket.paper_size']}
+              onChange={(e) => {
+                const paper = parsePaper(e.target.value)
+                setDraft({ ...draft, 'ticket.paper_size': paper, 'ticket.width_mm': widthForPaper(paper) })
+              }}
+            >
+              <option value="58mm">58 mm</option>
+              <option value="80mm">80 mm</option>
+              <option value="letter">Carta</option>
             </Select>
           </Field>
           <Field label="Impresora de tickets" hint="Sin impresora elegida se muestra el diálogo de impresión de Windows.">

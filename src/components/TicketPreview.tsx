@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
-import { TICKET_CSS } from '@shared/ticket-html'
+import { TICKET_CONTENT_WIDTH, TICKET_CSS } from '@shared/ticket-html'
+import type { TicketPaperSize } from '@shared/types'
 
 /** Documento aislado del ticket: sus estilos viven solo dentro del iframe y nunca tocan la interfaz. */
 export function ticketPreviewDocument(html: string): string {
@@ -7,6 +8,12 @@ export function ticketPreviewDocument(html: string): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>html,body{margin:0;padding:0;background:#fff;overflow:hidden}${TICKET_CSS}</style></head>
 <body>${html}</body></html>`
+}
+
+/** Tamaño de papel declarado por el HTML del ticket (data-paper); 80 mm si no lo indica. */
+export function previewPaper(html: string): TicketPaperSize {
+  const m = /data-paper="(58mm|80mm|letter)"/.exec(html)
+  return (m?.[1] as TicketPaperSize | undefined) ?? '80mm'
 }
 
 /** Alto inicial mientras el iframe mide su contenido. */
@@ -21,6 +28,7 @@ const INITIAL_HEIGHT = 420
  * de la aplicación. `allow-same-origin` solo sirve para que la ventana mida la altura real del recibo.
  */
 export function TicketPreview({ html }: { html: string }) {
+  const paper = previewPaper(html)
   const frame = useRef<HTMLIFrameElement>(null)
   const [size, setSize] = useState<{ width: number | null; height: number }>({ width: null, height: INITIAL_HEIGHT })
   const measure = useCallback(() => {
@@ -37,8 +45,9 @@ export function TicketPreview({ html }: { html: string }) {
         srcDoc={ticketPreviewDocument(html)}
         sandbox="allow-same-origin"
         onLoad={measure}
-        style={{ height: size.height, width: size.width ?? undefined }}
-        className="w-[72mm] max-w-full border-0 bg-white shadow-raised"
+        data-paper={paper}
+        style={{ height: size.height, width: size.width ?? TICKET_CONTENT_WIDTH[paper] }}
+        className="max-w-full border-0 bg-white shadow-raised"
       />
     </div>
   )

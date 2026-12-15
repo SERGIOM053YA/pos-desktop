@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, renameSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
@@ -23,7 +23,19 @@ interface FakeWindow {
 }
 
 function fakeElectron(userData: string) {
-  const calls = { quit: 0, exits: [] as number[], errorBoxes: [] as string[], handled: [] as string[], windows: [] as FakeWindow[], menu: 0, hardened: 0 }
+  const calls = {
+    quit: 0,
+    exits: [] as number[],
+    errorBoxes: [] as string[],
+    handled: [] as string[],
+    windows: [] as FakeWindow[],
+    menu: 0,
+    hardened: 0,
+    // Bloque 4A: protocolo pos-media y filtro de peticiones.
+    schemes: [] as Array<{ scheme: string; privileges: Record<string, boolean> }>,
+    protocols: new Map<string, (request: Request) => Promise<Response>>(),
+    beforeRequest: null as null | ((details: { url: string }, cb: (r: { cancel: boolean }) => void) => void)
+  }
   let printBehavior: FakeWindow['onPrint'] = null
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
   const app = {
@@ -79,11 +91,19 @@ function fakeElectron(userData: string) {
     dialog: { showErrorBox: (_title: string, message: string) => calls.errorBoxes.push(message) },
     ipcMain: { handle: (channel: string) => calls.handled.push(channel) },
     Menu: { setApplicationMenu: () => calls.menu++ },
+    protocol: {
+      registerSchemesAsPrivileged: (schemes: typeof calls.schemes) => calls.schemes.push(...schemes),
+      handle: (scheme: string, handler: (request: Request) => Promise<Response>) => calls.protocols.set(scheme, handler)
+    },
     session: {
       defaultSession: {
         setPermissionRequestHandler: () => calls.hardened++,
         setPermissionCheckHandler: () => {},
-        webRequest: { onBeforeRequest: () => {} }
+        webRequest: {
+          onBeforeRequest: (fn: NonNullable<typeof calls.beforeRequest>) => {
+            calls.beforeRequest = fn
+          }
+        }
       }
     }
   }
@@ -156,6 +176,58 @@ describe('BE-001 en electron/main.ts', () => {
     // Liberado de verdad: se puede renombrar (lo que haría una restauración de respaldo).
     withFsRetries(() => renameSync(dbFile, `${dbFile}.respaldo`))
     expect(() => fake.quit()).not.toThrow()
+  })
+
+  it('Bloque 4A: registra pos-media como esquema seguro, lo atiende solo desde product-images y el filtro solo deja pasar ese host', async () => {
+    const imagesDir = join(dir, 'product-images')
+    mkdirSync(imagesDir)
+    const name = '0f8fad5b-d9cb-469f-a165-70867728950e.png'
+    writeFileSync(join(imagesDir, name), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]))
+    // Una imagen huérfana (elegida y nunca guardada) se limpia al arrancar.
+    const orphan = '1b4e28ba-2fa1-41d2-883f-0016d3cca427.webp'
+    writeFileSync(join(imagesDir, orphan), 'x')
+    const fake = fakeElectron(dir)
+    mockElectron(fake)
+    await import('../../electron/main')
+    await flush()
+    expect(fake.calls.schemes).toEqual([
+      {
+        scheme: 'pos-media',
+        privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false, stream: false, bypassCSP: false }
+      }
+    ])
+    const handler = fake.calls.protocols.get('pos-media')!
+    expect([...fake.calls.protocols.keys()]).toEqual(['pos-media'])
+    // Las imágenes no las referencia ningún producto: pasaron a la cuarentena (no se sirven).
+    expect(readdirSync(imagesDir)).toEqual(['.huerfanas'])
+    expect(readdirSync(join(imagesDir, '.huerfanas')).sort()).toEqual([name, orphan].sort())
+    expect((await handler(new Request(`pos-media://product/${orphan}`))).status).toBe(404)
+    expect((await handler(new Request('pos-media://product/.huerfanas/' + orphan))).status).toBe(404)
+    writeFileSync(join(imagesDir, name), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]))
+    expect((await handler(new Request(`pos-media://product/${name}`))).status).toBe(200)
+    expect((await handler(new Request('pos-media://product/..%2Fpos_database.sqlite'))).status).toBe(404)
+    expect((await handler(new Request('pos-media://product/../pos_database.sqlite'))).status).toBe(404)
+
+    const decide = (url: string) => {
+      let cancel: boolean | null = null
+      fake.calls.beforeRequest!({ url }, (r) => (cancel = r.cancel))
+      return cancel
+    }
+    expect(decide(`pos-media://product/${name}`)).toBe(false)
+    expect(decide('pos-media://otro/x.png')).toBe(true)
+    expect(decide('pos-media://product.evil/x.png')).toBe(true)
+    expect(decide('https://example.com/x.png')).toBe(true)
+  })
+
+  it('Bloque 4A: la CSP de producción solo agrega pos-media: a img-src', () => {
+    const config = readFileSync(join(PROJECT_ROOT, 'electron.vite.config.mts'), 'utf8')
+    expect(config).toContain(`"img-src 'self' data: blob: pos-media:"`)
+    // Fuera de comentarios, pos-media aparece una sola vez: en img-src.
+    const code = config.replace(/\/\/.*$/gm, '')
+    expect(code.match(/pos-media/g)).toHaveLength(1)
+    for (const directive of [`"default-src 'self'"`, `"script-src 'self'"`, `"connect-src 'none'"`, `"object-src 'none'"`, `"frame-src 'none'"`]) {
+      expect(config).toContain(directive)
+    }
   })
 
   it('RF-014: después del asistente, before-quit detiene el cierre, respalda y vuelve a pedir la salida', async () => {
@@ -319,6 +391,42 @@ describe('BE-002 en electron/printing/ticket-printer.ts', () => {
     const offline = await printerWith((cb) => cb(false, 'Printer offline'))
     await expect(offline.printer.print('<p>a</p>', 'EPSON')).rejects.toThrow('Printer offline')
     expect(offline.calls.windows[0]!.destroyed).toBe(true)
+  })
+
+  it('Bloque 4A: pageSize de 58 mm, 80 mm y Carta; márgenes en cero en rollo y conserva el límite de 20 s', async () => {
+    const cases = [
+      { options: { pageSize: { width: 58_000, height: 120_000 } }, margin: 'none' },
+      { options: { pageSize: { width: 80_000, height: 140_000 } }, margin: 'none' },
+      { options: { pageSize: 'Letter' as const }, margin: 'default' }
+    ]
+    for (const c of cases) {
+      vi.resetModules()
+      const { printer, calls } = await printerWith((cb) => cb(true, ''))
+      await expect(printer.print('<p>a</p>', 'EPSON', c.options)).resolves.toBeUndefined()
+      expect(calls.windows[0]!.printOptions).toEqual([
+        { silent: true, deviceName: 'EPSON', printBackground: false, margins: { marginType: c.margin }, pageSize: c.options.pageSize }
+      ])
+      expect(calls.windows[0]!.destroyed).toBe(true)
+    }
+    // Sin opciones (llamadas anteriores): no envía pageSize.
+    vi.resetModules()
+    const legacy = await printerWith((cb) => cb(true, ''))
+    await legacy.printer.print('<p>a</p>', 'EPSON')
+    expect(legacy.calls.windows[0]!.printOptions[0]).not.toHaveProperty('pageSize')
+
+    // Con Carta y spooler colgado sigue rechazando a los 20 s y destruyendo la ventana.
+    vi.resetModules()
+    const hung = await printerWith(() => {})
+    vi.useFakeTimers()
+    const outcome = hung.printer.print('<p>a</p>', 'EPSON', { pageSize: 'Letter' }).then(
+      () => 'resuelta',
+      (e: unknown) => e
+    )
+    await vi.advanceTimersByTimeAsync(19_999)
+    expect(hung.calls.windows[0]!.destroyed).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await outcome).toMatchObject({ name: 'PrintTimeoutError' })
+    expect(hung.calls.windows[0]!.destroyed).toBe(true)
   })
 
   it('list() sin ventana principal devuelve []', async () => {

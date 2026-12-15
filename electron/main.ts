@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import { writeFileSync } from 'node:fs'
-import { app, BrowserWindow, dialog, ipcMain, Menu, session as electronSession, type OpenDialogOptions, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session as electronSession, type OpenDialogOptions, type SaveDialogOptions } from 'electron'
+import { safeFileName } from '@shared/file-name'
+import { MEDIA_PRODUCT_HOST, MEDIA_SCHEME } from '@shared/product-image'
 import { openDatabase, runMigrations, schemaVersion, type DatabaseHandle } from './database/connection'
 import { seedDatabase } from './database/seed'
 import { bootstrap } from './bootstrap'
@@ -11,7 +13,10 @@ import { systemClock } from './lib/time'
 import { createServices, type Services } from './services'
 import type { SystemActions } from './ipc/handler'
 import { runExitBackup } from './services/exit-backup'
+import { writeExportFile } from './services/export-file'
+import { createMediaHandler, MEDIA_SCHEME_PRIVILEGES } from './services/media-protocol'
 import { createArgon2Hasher } from './services/password'
+import { ProductImageStore } from './services/product-image.service'
 import { SessionManager } from './session'
 
 const isDev = !app.isPackaged && Boolean(process.env.ELECTRON_RENDERER_URL)
@@ -24,6 +29,9 @@ let appSession: SessionManager | null = null
 /** El respaldo al cerrar ya se intentó (o no aplica): el siguiente before-quit cierra de verdad. */
 let exitBackupDone = false
 const EXIT_BACKUP_TIMEOUT_MS = 60_000
+
+// Bloque 4A: el esquema de imágenes debe registrarse antes de que la app esté lista.
+protocol.registerSchemesAsPrivileged([MEDIA_SCHEME_PRIVILEGES])
 
 // Una sola terminal por instalación: una segunda instancia solo enfoca la ventana existente.
 if (!app.requestSingleInstanceLock()) {
@@ -65,10 +73,14 @@ function start(): void {
       app.quit()
     },
     launch: (handle) => {
-      const services = createServices(handle, systemClock, createArgon2Hasher(), {
-        dbFile,
-        defaultDirectory: join(app.getPath('documents'), 'POS Desktop', 'Respaldos')
-      })
+      const productImagesDir = join(app.getPath('userData'), 'product-images')
+      const services = createServices(
+        handle,
+        systemClock,
+        createArgon2Hasher(),
+        { dbFile, defaultDirectory: join(app.getPath('documents'), 'POS Desktop', 'Respaldos') },
+        { productImagesDir }
+      )
       appServices = services
       const session = new SessionManager(systemClock, () => services.settings.get('auth.idle_timeout_minutes'))
       appSession = session
@@ -94,6 +106,25 @@ function start(): void {
           writeFileSync(picked.filePath, content, 'utf8')
           return picked.filePath
         },
+        pickImageFile: async () => {
+          const options: OpenDialogOptions = {
+            title: 'Elegir imagen del producto',
+            properties: ['openFile'],
+            filters: [{ name: 'Imágenes (PNG, JPG, WebP)', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+          }
+          const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
+          return picked.canceled ? null : (picked.filePaths[0] ?? null)
+        },
+        saveExcelFile: async (suggestedName, content) => {
+          const options: SaveDialogOptions = {
+            title: 'Exportar catálogo a Excel',
+            defaultPath: join(app.getPath('documents'), safeFileName(suggestedName, '.xlsx', 'catalogo-productos')),
+            filters: [{ name: 'Libro de Excel', extensions: ['xlsx'] }]
+          }
+          const picked = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)
+          if (picked.canceled || !picked.filePath) return null
+          return writeExportFile(picked.filePath, content)
+        },
         restartAfterRestore: () => {
           // Se espera a que la respuesta IPC llegue a la ventana antes de reiniciar.
           setTimeout(() => {
@@ -108,6 +139,14 @@ function start(): void {
         { services, session, logger, printer, system },
         (event) => mainWindow !== null && event.sender.id === mainWindow.webContents.id
       )
+      // Bloque 4A: imágenes de solo lectura confinadas a product-images; las no referenciadas se limpian.
+      const imageStore = new ProductImageStore(productImagesDir)
+      protocol.handle(MEDIA_SCHEME, createMediaHandler(imageStore))
+      try {
+        services.products.pruneOrphanImages()
+      } catch (error) {
+        logger.error('No se pudieron limpiar imágenes huérfanas', error)
+      }
       hardenSessions()
       if (!isDev) Menu.setApplicationMenu(null)
       createWindow()
@@ -129,6 +168,8 @@ function hardenSessions(): void {
       url.startsWith('devtools://') ||
       url.startsWith('data:') ||
       url.startsWith('blob:') ||
+      // Bloque 4A: solo imágenes de producto del protocolo propio (el manejador valida cada nombre).
+      url.startsWith(`${MEDIA_SCHEME}://${MEDIA_PRODUCT_HOST}/`) ||
       (isDev && (url.startsWith('http://localhost') || url.startsWith('ws://localhost') || url.startsWith('http://127.0.0.1') || url.startsWith('ws://127.0.0.1')))
     callback({ cancel: !allowed })
   })

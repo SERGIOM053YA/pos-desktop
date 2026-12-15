@@ -1,5 +1,5 @@
 import { IPC } from '@shared/ipc'
-import { renderTicketBody, renderTicketDocument } from '@shared/ticket-html'
+import { renderTicketBody, renderTicketDocument, ticketPageSize } from '@shared/ticket-html'
 import { AppError } from '../services/errors'
 import type { HandlerDef, IpcDeps } from './handler'
 
@@ -45,7 +45,7 @@ export function salesHandlers({ services, printer, logger }: IpcDeps): HandlerDe
         const ticket = tickets.build(c.userId!, i, reprint)
         if (!printer) throw new AppError('PRINT_FAILED', 'La impresión no está disponible')
         try {
-          await printer.print(renderTicketDocument(ticket), settings.get('ticket.printer_name'))
+          await printer.print(renderTicketDocument(ticket), settings.get('ticket.printer_name'), { pageSize: ticketPageSize(ticket) })
         } catch (error) {
           logger.error(`[${IPC.tickets.print}] ${ticket.folio}`, error)
           throw new AppError(

@@ -11,6 +11,7 @@ export function inventoryHandlers({ services }: IpcDeps): HandlerDef[] {
     { channel: IPC.inventory.alerts, access: 'session', run: (c) => inventory.alerts(c.userId!) },
     { channel: IPC.inventory.movements, access: 'session', run: (c, i) => inventory.movements(c.userId!, i) },
     { channel: IPC.inventory.receipts, access: 'session', run: (c, i) => inventory.receipts(c.userId!, i) },
+    { channel: IPC.inventory.lowStock, access: 'session', run: (c) => inventory.lowStockSummary(c.userId!) },
     {
       // Cualquier usuario con sesión lee la configuración (datos del negocio, inactividad);
       // no contiene secretos. Modificarla exige settings.manage.

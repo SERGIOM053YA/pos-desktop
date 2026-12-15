@@ -13,17 +13,21 @@ export type BarcodeRow = typeof productBarcodes.$inferSelect
  * igual que en `batch-allocator.isExpired`. Toda consulta que use este SELECT debe pasar @today.
  * `extraJoin` permite añadir uniones (FTS) sin manipular el texto de la consulta.
  */
+/** Existencia vigente de p (misma regla DB-004). Requiere @today. */
+const CURRENT_STOCK = `COALESCE((SELECT SUM(b.qty_available) FROM inventory_batches b
+                 WHERE b.product_id = p.id AND b.status = 'active'
+                   AND (b.expires_at IS NULL OR b.expires_at >= @today)), 0)`
+
 const productSelect = (extraJoin = ''): string => `
 SELECT p.id, p.internal_code AS internalCode, p.name, p.description,
        p.category_id AS categoryId, c.name AS categoryName,
        p.unit_id AS unitId, u.code AS unitCode, u.name AS unitName, u.base_unit AS baseUnit, u.factor,
        p.purchase_price_ref AS purchasePriceRef, p.wholesale_price AS wholesalePrice, p.sale_price AS salePrice,
        p.min_stock AS minStock, p.is_perishable AS isPerishable, p.is_active AS isActive,
-       COALESCE((SELECT SUM(b.qty_available) FROM inventory_batches b
-                 WHERE b.product_id = p.id AND b.status = 'active'
-                   AND (b.expires_at IS NULL OR b.expires_at >= @today)), 0) AS stock,
+       ${CURRENT_STOCK} AS stock,
        (SELECT pb.code FROM product_barcodes pb WHERE pb.product_id = p.id
         ORDER BY pb.is_primary DESC, pb.id LIMIT 1) AS primaryBarcode,
+       p.image_path AS imagePath,
        p.created_at AS createdAt, p.updated_at AS updatedAt
 FROM products p
 JOIN units u ON u.id = p.unit_id
@@ -42,6 +46,8 @@ export interface ProductFilter {
   today: string
   categoryId?: number | null
   includeInactive: boolean
+  /** Bloque 4A: solo productos con existencia vigente en su mínimo o por debajo (alerta de stock bajo). */
+  lowStockOnly?: boolean
   limit: number
   offset: number
 }
@@ -138,6 +144,7 @@ export class ProductRepository {
       where.push('p.category_id = @categoryId')
       params.categoryId = filter.categoryId
     }
+    if (filter.lowStockOnly) where.push(`(${CURRENT_STOCK}) <= p.min_stock`)
     const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : ''
     const items = (
       this.sqlite
@@ -145,11 +152,26 @@ export class ProductRepository {
         .all(params) as RawProduct[]
     ).map(mapProduct)
     const countParams = { ...params }
-    delete countParams.today
+    if (!filter.lowStockOnly) delete countParams.today
     delete countParams.limit
     delete countParams.offset
     const total = (this.sqlite.prepare(`SELECT count(*) AS n FROM products p${whereSql}`).get(countParams) as { n: number }).n
     return { items, total }
+  }
+
+  /** Bloque 4A: catálogo completo (activos e inactivos) para exportar, ordenado por nombre. */
+  listAll(today: string): ProductDto[] {
+    return (
+      this.sqlite.prepare(`${productSelect()} ORDER BY p.name COLLATE NOCASE, p.id`).all({ today }) as RawProduct[]
+    ).map(mapProduct)
+  }
+
+  /** Bloque 4A: nombres de imagen referenciados por algún producto (limpieza de huérfanas). */
+  referencedImages(): Set<string> {
+    const rows = this.sqlite.prepare('SELECT image_path AS imagePath FROM products WHERE image_path IS NOT NULL').all() as Array<{
+      imagePath: string
+    }>
+    return new Set(rows.map((r) => r.imagePath))
   }
 
   /** Búsqueda FTS5 por nombre y descripción, ordenada por relevancia (riesgo 24). */
@@ -161,13 +183,14 @@ export class ProductRepository {
       where.push('p.category_id = @categoryId')
       params.categoryId = filter.categoryId
     }
+    if (filter.lowStockOnly) where.push(`(${CURRENT_STOCK}) <= p.min_stock`)
     const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : ''
     const ftsJoin = `JOIN (SELECT rowid AS fid, rank FROM products_fts WHERE products_fts MATCH @match) f ON f.fid = p.id`
     const items = (
       this.sqlite.prepare(`${productSelect(ftsJoin)}${whereSql} ORDER BY f.rank, p.name LIMIT @limit OFFSET @offset`).all(params) as RawProduct[]
     ).map(mapProduct)
     const countParams = { ...params }
-    delete countParams.today
+    if (!filter.lowStockOnly) delete countParams.today
     delete countParams.limit
     delete countParams.offset
     const total = (

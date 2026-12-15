@@ -1,5 +1,6 @@
 import { formatMoney } from '@shared/money'
 import { saleIdSchema } from '@shared/schemas'
+import { widthForPaper } from '@shared/settings'
 import type { SaleDto, TicketData } from '@shared/types'
 import { fromBaseQty, type BaseUnit } from '@shared/units'
 import type { AccessService } from './access.service'
@@ -67,8 +68,10 @@ export class TicketService {
     const tz = this.settings.get('app.timezone')
     const cashPayments = sale.payments.filter((p) => p.method === 'cash')
     const received = cashPayments.reduce((s, p) => s + (p.receivedAmount ?? 0), 0)
+    const paperSize = this.settings.get('ticket.paper_size')
     return {
-      widthMm: this.settings.get('ticket.width_mm'),
+      widthMm: widthForPaper(paperSize),
+      paperSize,
       business: {
         name: info.name || 'POS Desktop',
         address: info.address,

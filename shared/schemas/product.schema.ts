@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isProductImageFileName } from '../product-image'
 import { centsSchema, idSchema, optionalText } from './common'
 
 export const barcodeTypeSchema = z.enum(['EAN13', 'UPCA', 'CODE128', 'INTERNAL'])
@@ -36,8 +37,21 @@ export const productCreateSchema = z.object({
     .array(z.object({ code: z.string().trim().min(1).max(48), type: barcodeTypeSchema }))
     .max(20)
     .default([]),
-  generateInternalBarcode: z.boolean().default(false)
+  generateInternalBarcode: z.boolean().default(false),
+  /**
+   * Bloque 4A: imagen elegida antes de registrar (products:pickImage sin productId). Solo se acepta un
+   * nombre `<uuid>.<ext>` que este mismo usuario preparó en esta sesión; nunca una ruta.
+   */
+  imageFileName: z
+    .string()
+    .refine(isProductImageFileName, 'Imagen inválida')
+    .nullish()
+    .transform((v) => v ?? null)
 })
+
+/** Bloque 4A: elegir imagen para un producto existente o, sin productId, para el alta en curso. */
+export const productImagePickSchema = z.object({ productId: idSchema.nullish().transform((v) => v ?? null) }).nullish()
+export const productImageDiscardSchema = z.object({ fileName: z.string().refine(isProductImageFileName, 'Imagen inválida') })
 
 export const productUpdateSchema = z.object({
   productId: idSchema,
@@ -56,6 +70,8 @@ export const productSearchSchema = z.object({
   query: z.string().trim().max(100).default(''),
   categoryId: idSchema.nullish(),
   includeInactive: z.boolean().default(false),
+  /** Bloque 4A: solo productos en su existencia mínima o por debajo (destino del aviso de stock bajo). */
+  lowStockOnly: z.boolean().default(false),
   limit: z.number().int().min(1).max(200).default(50),
   offset: z.number().int().min(0).default(0)
 })

@@ -3,18 +3,21 @@ import {
   addBarcodeSchema,
   barcodeIdSchema,
   findByCodeSchema,
+  productImageDiscardSchema,
+  productImagePickSchema,
   productCreateSchema,
   productIdSchema,
   productSearchSchema,
   productUpdateSchema,
   setProductActiveSchema
 } from '@shared/schemas'
-import type { BarcodeDto, ProductDetailDto, ProductDto, ProductSearchResult } from '@shared/types'
+import type { BarcodeDto, PickedProductImage, ProductDetailDto, ProductDto, ProductSearchResult } from '@shared/types'
 import { toFtsQuery } from '../database/repositories/product.repository'
 import type { AccessService } from './access.service'
 import type { AuditService } from './audit.service'
 import type { ServiceContext } from './context'
 import { AppError, forbidden, notFound, validation } from './errors'
+import type { ProductImageStore, PruneResult } from './product-image.service'
 
 type BarcodeType = BarcodeDto['type']
 
@@ -41,8 +44,13 @@ export class ProductService {
     private readonly access: AccessService,
     private readonly audit: AuditService,
     /** Fecha local del negocio (YYYY-MM-DD): el stock mostrado excluye lotes caducados (DB-004). */
-    private readonly today: () => string
+    private readonly today: () => string,
+    /** Bloque 4A: carpeta de imágenes; ausente, las operaciones de imagen responden que no están disponibles. */
+    private readonly images?: ProductImageStore
   ) {}
+
+  /** Imágenes elegidas para un alta que aún no se registra: nombre → usuario que la eligió. */
+  private readonly staged = new Map<string, number>()
 
   private now(): string {
     return this.ctx.clock.now().toISOString()
@@ -102,6 +110,7 @@ export class ProductService {
       today,
       categoryId: data.categoryId ?? null,
       includeInactive: data.includeInactive,
+      lowStockOnly: data.lowStockOnly,
       limit: data.limit,
       offset: data.offset
     }
@@ -110,7 +119,10 @@ export class ProductService {
     const exactId = this.ctx.repos.products.findIdByCode(data.query)
     const exact = exactId !== undefined ? this.ctx.repos.products.findDto(exactId, today) : undefined
     const exactVisible =
-      exact && (filter.includeInactive || exact.isActive) && (!filter.categoryId || exact.categoryId === filter.categoryId)
+      exact &&
+      (filter.includeInactive || exact.isActive) &&
+      (!filter.categoryId || exact.categoryId === filter.categoryId) &&
+      (!filter.lowStockOnly || exact.stock <= exact.minStock)
         ? exact
         : undefined
 
@@ -150,6 +162,7 @@ export class ProductService {
       if (seen.has(b.code)) throw validation(`El código ${b.code} está repetido`, { barcodes: 'Repetido' })
       seen.add(b.code)
     }
+    if (data.imageFileName !== null) this.assertStagedImage(data.imageFileName, actor.userId)
 
     const now = this.now()
     const id = this.ctx.handle.transaction(() => {
@@ -175,6 +188,7 @@ export class ProductService {
         minStock: data.minStock,
         isPerishable: data.isPerishable,
         isActive: true,
+        imagePath: data.imageFileName,
         createdAt: now,
         updatedAt: now
       })
@@ -199,7 +213,114 @@ export class ProductService {
       })
       return product.id
     })
+    if (data.imageFileName !== null) this.staged.delete(data.imageFileName)
     return this.detail(id)
+  }
+
+  // --- Imágenes (Bloque 4A) ---
+
+  private imageStore(): ProductImageStore {
+    if (!this.images) throw new AppError('CONFLICT', 'Las imágenes de producto no están disponibles')
+    return this.images
+  }
+
+  /** La imagen de un alta debe haberla preparado este mismo usuario y seguir en disco. */
+  private assertStagedImage(fileName: string, userId: number): void {
+    if (this.staged.get(fileName) !== userId || this.imageStore().pathOf(fileName) === null) {
+      throw validation('La imagen elegida ya no está disponible; vuelve a elegirla', { image: 'No disponible' })
+    }
+  }
+
+  /**
+   * Paso 1 de products:pickImage, antes de abrir el diálogo: permiso products.manage y, si se indica,
+   * que el producto exista. Devuelve el producto (o null para un alta en curso).
+   */
+  authorizeImagePick(actorId: number, input: unknown): number | null {
+    const parsed = productImagePickSchema.parse(input)
+    this.access.require(actorId, 'products.manage')
+    this.imageStore()
+    const productId = parsed?.productId ?? null
+    if (productId !== null && !this.ctx.repos.products.findRow(productId)) throw notFound('El producto')
+    return productId
+  }
+
+  /**
+   * Paso 2 de products:pickImage: `sourcePath` lo devuelve el diálogo nativo del Main Process, nunca el
+   * Renderer. Copia y valida la imagen; con producto la asigna y retira la anterior a la cuarentena, sin producto
+   * la deja preparada para `create`.
+   */
+  attachImage(actorId: number, productId: number | null, sourcePath: string): PickedProductImage {
+    const actor = this.access.require(actorId, 'products.manage')
+    const store = this.imageStore()
+    const fileName = store.importFrom(sourcePath)
+    if (productId === null) {
+      this.staged.set(fileName, actor.userId)
+      return { fileName, product: null }
+    }
+    let previous: string | null
+    try {
+      previous = this.ctx.handle.transaction(() => {
+        const current = this.ctx.repos.products.findRow(productId)
+        if (!current) throw notFound('El producto')
+        this.ctx.repos.products.update(productId, { imagePath: fileName, updatedAt: this.now() })
+        this.audit.log({
+          userId: actor.userId,
+          action: 'product.image_changed',
+          module: 'products',
+          entity: 'products',
+          entityId: productId,
+          oldData: { imagePath: current.imagePath },
+          newData: { imagePath: fileName }
+        })
+        return current.imagePath
+      })
+    } catch (error) {
+      // Nada quedó guardado: la copia nueva sobra.
+      store.remove(fileName)
+      throw error
+    }
+    // Solo después de confirmar la transacción se retira el archivo anterior (a la cuarentena, recuperable).
+    if (previous) store.retire(previous)
+    return { fileName, product: this.detail(productId) }
+  }
+
+  /** Quita la imagen de un producto; el archivo pasa a la cuarentena (se borra a los 30 días). */
+  removeImage(actorId: number, input: unknown): ProductDetailDto {
+    const { productId } = productIdSchema.parse(input)
+    const actor = this.access.require(actorId, 'products.manage')
+    const current = this.ctx.repos.products.findRow(productId)
+    if (!current) throw notFound('El producto')
+    if (current.imagePath === null) return this.detail(productId)
+    this.ctx.handle.transaction(() => {
+      this.ctx.repos.products.update(productId, { imagePath: null, updatedAt: this.now() })
+      this.audit.log({
+        userId: actor.userId,
+        action: 'product.image_removed',
+        module: 'products',
+        entity: 'products',
+        entityId: productId,
+        oldData: { imagePath: current.imagePath }
+      })
+    })
+    this.images?.retire(current.imagePath)
+    return this.detail(productId)
+  }
+
+  /** Descarta una imagen preparada para un alta que no se registró (solo la de este mismo usuario). */
+  discardImage(actorId: number, input: unknown): null {
+    const { fileName } = productImageDiscardSchema.parse(input)
+    const actor = this.access.require(actorId, 'products.manage')
+    if (this.staged.get(fileName) === actor.userId) {
+      this.staged.delete(fileName)
+      this.imageStore().remove(fileName)
+    }
+    return null
+  }
+
+  /** Al arrancar: manda a cuarentena las imágenes que ningún producto usa y recupera las que vuelven a usarse. */
+  pruneOrphanImages(): PruneResult {
+    if (!this.images) return { quarantined: [], restored: [], purged: [] }
+    return this.images.pruneOrphans(this.ctx.repos.products.referencedImages())
   }
 
   update(actorId: number, input: unknown): ProductDetailDto {

@@ -1,4 +1,4 @@
-import type { PermissionKey } from '@shared/permissions'
+import { canSeeStockAlerts, type PermissionKey } from '@shared/permissions'
 import { formatMoney, lineAmount } from '@shared/money'
 import {
   collectBalanceSchema,
@@ -9,7 +9,7 @@ import {
   salesQuerySchema,
   type AuthorizationInput
 } from '@shared/schemas'
-import type { CompleteSaleResult, HeldSaleDto, SaleDto, SaleSummaryDto } from '@shared/types'
+import type { CompleteSaleResult, HeldSaleDto, LowStockDto, SaleDto, SaleSummaryDto } from '@shared/types'
 import type { AccessService, Actor } from './access.service'
 import type { AuditService } from './audit.service'
 import type { AuthService } from './auth.service'
@@ -291,7 +291,18 @@ export class SalesService {
       })
       return { saleId, change: paid.change }
     })
-    return { sale: this.saleDto(outcome.saleId), change: outcome.change }
+    // Bloque 4A: aviso no bloqueante si algún producto vendido quedó en su mínimo. Solo a quien puede ver existencias.
+    const canSeeStock = canSeeStockAlerts((p) => actor.permissions.has(p))
+    // La venta ya quedó confirmada: un fallo al calcular el aviso no puede convertirla en un error (cobro doble).
+    let lowStock: LowStockDto[] = []
+    if (canSeeStock) {
+      try {
+        lowStock = this.inventory.lowStockAmong(data.lines.map((l) => l.productId))
+      } catch {
+        lowStock = []
+      }
+    }
+    return { sale: this.saleDto(outcome.saleId), change: outcome.change, lowStock }
   }
 
   /**

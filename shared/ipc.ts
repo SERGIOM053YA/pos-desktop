@@ -32,6 +32,8 @@ import type {
   TicketData,
   CategoryDto,
   InventoryAlerts,
+  LowStockSummary,
+  PickedProductImage,
   MovementDto,
   PermissionDto,
   ProductDetailDto,
@@ -85,7 +87,12 @@ export const IPC = {
     addBarcode: 'products:add-barcode',
     generateBarcode: 'products:generate-barcode',
     removeBarcode: 'products:remove-barcode',
-    setPrimaryBarcode: 'products:set-primary-barcode'
+    setPrimaryBarcode: 'products:set-primary-barcode',
+    // Bloque 4A: nombres de canal tal como los define la especificación del bloque.
+    pickImage: 'products:pickImage',
+    removeImage: 'products:removeImage',
+    discardImage: 'products:discardImage',
+    exportExcel: 'products:exportExcel'
   },
   inventory: {
     batches: 'inventory:batches',
@@ -93,7 +100,8 @@ export const IPC = {
     adjust: 'inventory:adjust',
     alerts: 'inventory:alerts',
     movements: 'inventory:movements',
-    receipts: 'inventory:receipts'
+    receipts: 'inventory:receipts',
+    lowStock: 'inventory:lowStock'
   },
   settings: { get: 'settings:get', update: 'settings:update' },
   cash: {
@@ -176,6 +184,13 @@ export interface PosApi {
     generateBarcode(input: { productId: number }): R<ProductDetailDto>
     removeBarcode(input: { barcodeId: number }): R<ProductDetailDto>
     setPrimaryBarcode(input: { barcodeId: number }): R<ProductDetailDto>
+    /** Diálogo nativo en Main; con productId asigna la imagen, sin él la prepara para el alta. null si se canceló. */
+    pickImage(input?: { productId?: number | null }): R<PickedProductImage | null>
+    removeImage(input: { productId: number }): R<ProductDetailDto>
+    /** Descarta una imagen preparada para un alta que no se registró. */
+    discardImage(input: { fileName: string }): R<null>
+    /** Genera el .xlsx en Main y abre «Guardar como»; devuelve la ruta o null si se canceló. */
+    exportExcel(): R<string | null>
   }
   inventory: {
     batches(input: { productId: number; includeClosed?: boolean }): R<BatchDto[]>
@@ -184,6 +199,7 @@ export interface PosApi {
     alerts(): R<InventoryAlerts>
     movements(input: { productId?: number | null; limit?: number; offset?: number }): R<MovementDto[]>
     receipts(input?: { limit?: number; offset?: number }): R<ReceiptDto[]>
+    lowStock(): R<LowStockSummary>
   }
   settings: {
     get(): R<AppSettings>

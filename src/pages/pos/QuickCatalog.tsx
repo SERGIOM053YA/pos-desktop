@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type WheelEvent } from
 import { toast } from 'sonner'
 import { ChevronDown, ChevronUp, LayoutGrid, PackageSearch } from 'lucide-react'
 import type { CategoryDto, ProductDto } from '@shared/types'
+import { ProductThumb } from '@/components/ProductThumb'
 import { Card } from '@/components/ui/primitives'
 import { api, call, errorMessage } from '@/lib/api'
 import { cn, money, qty } from '@/lib/utils'
@@ -168,7 +169,7 @@ export function QuickCatalog({ onPick, refreshKey = 0 }: { onPick: (product: Pro
             </div>
           )}
           {products !== null && products.length > 0 && (
-            <ul ref={grid} className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2" onKeyDown={onGridKey}>
+            <ul ref={grid} className="grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-2" onKeyDown={onGridKey}>
               {products.map((p, index) => {
                 const out = p.stock <= 0
                 return (
@@ -180,13 +181,17 @@ export function QuickCatalog({ onPick, refreshKey = 0 }: { onPick: (product: Pro
                       onFocus={() => setActive(index)}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPick(p)}
-                      className="flex h-[4.5rem] w-full flex-col justify-between rounded-md border border-slate-200 bg-card px-2.5 py-1.5 text-left shadow-xs transition-colors hover:border-primary hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex h-[4.5rem] w-full items-center gap-2 rounded-md border border-slate-200 bg-card px-2 py-1.5 text-left shadow-xs transition-colors hover:border-primary hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <span className="line-clamp-2 text-xs font-medium leading-snug text-foreground">{p.name}</span>
-                      <span className="flex items-baseline justify-between gap-1">
-                        <span className="text-sm font-semibold tabular-nums text-foreground">{money(p.salePrice)}</span>
-                        <span className={cn('truncate text-[11px] tabular-nums', out ? 'font-medium text-destructive' : 'text-muted-foreground')}>
-                          {out ? 'Sin existencia' : qty(p.stock, p.factor, p.baseUnit, p.factor === 1 ? undefined : p.unitCode)}
+                      {/* Bloque 4A: miniatura del producto o marcador limpio sin imagen. */}
+                      <ProductThumb imagePath={p.imagePath} name={p.name} className="size-11" />
+                      <span className="flex h-full min-w-0 flex-1 flex-col justify-between">
+                        <span className="line-clamp-2 text-xs font-medium leading-snug text-foreground">{p.name}</span>
+                        <span className="flex items-baseline justify-between gap-1">
+                          <span className="text-sm font-semibold tabular-nums text-foreground">{money(p.salePrice)}</span>
+                          <span className={cn('truncate text-[11px] tabular-nums', out ? 'font-medium text-destructive' : 'text-muted-foreground')}>
+                            {out ? 'Sin existencia' : qty(p.stock, p.factor, p.baseUnit, p.factor === 1 ? undefined : p.unitCode)}
+                          </span>
                         </span>
                       </span>
                     </button>

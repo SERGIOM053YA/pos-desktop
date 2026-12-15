@@ -99,3 +99,13 @@ export const MODULE_LABELS: Record<string, string> = {
   cash: 'Caja y pagos',
   reports: 'Reportes'
 }
+
+/**
+ * Bloque 4A: quién ve las alertas de stock mínimo (contador de la barra superior y aviso tras la venta).
+ * Un mismo criterio en Main y en la interfaz: permiso de inventario o de productos.
+ */
+export const STOCK_ALERT_PERMISSIONS: PermissionKey[] = ['inventory.view', 'products.view']
+
+export function canSeeStockAlerts(has: (permission: PermissionKey) => boolean): boolean {
+  return STOCK_ALERT_PERMISSIONS.some((p) => has(p))
+}

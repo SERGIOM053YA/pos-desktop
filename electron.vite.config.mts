@@ -11,7 +11,8 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  // Bloque 4A: imágenes de producto del protocolo propio de solo lectura (pos-media://product/<archivo>).
+  "img-src 'self' data: blob: pos-media:",
   "font-src 'self' data:",
   "connect-src 'none'",
   "object-src 'none'",

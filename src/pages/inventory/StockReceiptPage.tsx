@@ -5,6 +5,7 @@ import { centsToInput, parseMoney } from '@shared/money'
 import type { ProductDto } from '@shared/types'
 import { toBaseQty } from '@shared/units'
 import type { PageProps } from '@/app/Shell'
+import { useStockAlerts } from '@/app/stock-alerts'
 import { ProductPicker } from '@/components/ProductPicker'
 import { Button } from '@/components/ui/button'
 import { Alert, Card, CardHeader, EmptyRow, Field, Input, PageHeader, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
@@ -31,6 +32,7 @@ export function StockReceiptPage(_props: PageProps) {
   const [lineErrors, setLineErrors] = useState<Record<number, string>>({})
   const { busy, message, run } = useAction()
   const receipts = useLoad(() => call(api().inventory.receipts({ limit: 10 })), [])
+  const stockAlerts = useStockAlerts()
 
   const add = (product: ProductDto) => {
     if (!product.isActive) return toast.warning('El producto está inactivo')
@@ -57,6 +59,8 @@ export function StockReceiptPage(_props: PageProps) {
       setSupplierName('')
       setNotes('')
       void receipts.reload()
+      // Bloque 4A: la entrada puede sacar productos del stock bajo.
+      stockAlerts.refresh()
     }
   }
 

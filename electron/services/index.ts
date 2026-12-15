@@ -14,6 +14,8 @@ import { InventoryService } from './inventory.service'
 import type { PasswordHasher } from './password'
 import { PaymentService } from './payment.service'
 import { PricingService } from './pricing.service'
+import { ProductExportService } from './product-export.service'
+import { ProductImageStore } from './product-image.service'
 import { ProductService } from './product.service'
 import { RefundService } from './refund.service'
 import { ReportService } from './report.service'
@@ -31,6 +33,7 @@ export interface Services {
   users: UserService
   catalog: CatalogService
   products: ProductService
+  productExport: ProductExportService
   inventory: InventoryService
   pricing: PricingService
   cash: CashService
@@ -54,7 +57,9 @@ export function createServices(
   handle: DatabaseHandle,
   clock: Clock,
   hasher: PasswordHasher,
-  backupEnv: BackupEnvironment = defaultBackupEnv()
+  backupEnv: BackupEnvironment = defaultBackupEnv(),
+  /** Bloque 4A: carpeta de imágenes de producto (<userData>/product-images). Sin ella no hay imágenes. */
+  mediaEnv: { productImagesDir: string } | null = null
 ): Services {
   const ctx = createContext(handle, clock, hasher)
   const access = new AccessService(ctx)
@@ -76,7 +81,8 @@ export function createServices(
     auth,
     users: new UserService(ctx, access, audit),
     catalog: new CatalogService(ctx, access, audit),
-    products: new ProductService(ctx, access, audit, today),
+    products: new ProductService(ctx, access, audit, today, mediaEnv ? new ProductImageStore(mediaEnv.productImagesDir) : undefined),
+    productExport: new ProductExportService(ctx, access, audit, today),
     inventory,
     pricing,
     cash,

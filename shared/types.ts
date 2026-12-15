@@ -92,8 +92,23 @@ export interface ProductDto {
   /** Suma de qty_available de lotes activos, en unidad base. */
   stock: number
   primaryBarcode: string | null
+  /** Bloque 4A: nombre `<uuid>.<ext>` de la imagen (se sirve como pos-media://product/<archivo>); null sin imagen. */
+  imagePath: string | null
   createdAt: string
   updatedAt: string
+}
+
+/** Bloque 4A: resultado de elegir una imagen. Sin producto (alta en curso) la imagen queda preparada. */
+export interface PickedProductImage {
+  fileName: string
+  product: ProductDetailDto | null
+}
+
+/** Bloque 4A: productos activos con existencia vigente menor o igual a la mínima. */
+export interface LowStockSummary {
+  today: string
+  count: number
+  items: LowStockDto[]
 }
 
 export interface ProductDetailDto extends ProductDto {
@@ -316,6 +331,11 @@ export interface CompleteSaleResult {
   sale: SaleDto
   /** Cambio a entregar en efectivo. */
   change: number
+  /**
+   * Bloque 4A: productos de esta venta que quedaron con existencia vigente igual o por debajo del mínimo.
+   * Vacío si el usuario no puede consultar existencias (products.view / inventory.view).
+   */
+  lowStock?: LowStockDto[]
 }
 
 export interface CashRegisterDto {
@@ -376,8 +396,14 @@ export interface TicketLine {
   total: number
 }
 
+/** Bloque 4A: tamaño de papel del ticket. */
+export type TicketPaperSize = '58mm' | '80mm' | 'letter'
+
 export interface TicketData {
+  /** Compatibilidad: ancho del rollo (Carta usa 80 aquí; el formato real lo da `paperSize`). */
   widthMm: 58 | 80
+  /** Bloque 4A. Ausente en datos anteriores: se deduce de `widthMm`. */
+  paperSize?: TicketPaperSize
   business: { name: string; address: string; phone: string; taxId: string; footer: string }
   folio: string
   dateText: string

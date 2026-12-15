@@ -22,6 +22,11 @@ export const settingsSchemas = {
     ticketFooter: z.string().trim().max(250)
   }),
   'ticket.width_mm': z.union([z.literal(58), z.literal(80)]),
+  /**
+   * Bloque 4A: tamaño de papel del ticket. Sin valor guardado se deduce de `ticket.width_mm` (instalaciones
+   * anteriores conservan su rollo); `ticket.width_mm` se mantiene sincronizado por compatibilidad.
+   */
+  'ticket.paper_size': z.enum(['58mm', '80mm', 'letter']),
   /** Impresora de tickets; null = mostrar el diálogo de impresión de Windows. */
   'ticket.printer_name': z.string().trim().min(1).max(200).nullable(),
   'inventory.expiry_alert_days': z.number().int().min(1).max(365),
@@ -48,6 +53,7 @@ export type AppSettings = { [K in SettingKey]: SettingValue<K> }
 export const DEFAULT_SETTINGS: AppSettings = {
   'business.info': { name: '', address: '', phone: '', taxId: '', ticketFooter: 'Gracias por su compra' },
   'ticket.width_mm': 80,
+  'ticket.paper_size': '80mm',
   'ticket.printer_name': null,
   'inventory.expiry_alert_days': 7,
   'auth.max_failed_attempts': 5,
@@ -63,4 +69,14 @@ export const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as SettingKey[]
 
 export function isSettingKey(value: string): value is SettingKey {
   return value in settingsSchemas
+}
+
+/** Bloque 4A: ancho de rollo equivalente a un tamaño de papel (Carta conserva 80 por compatibilidad). */
+export function widthForPaper(paper: AppSettings['ticket.paper_size']): AppSettings['ticket.width_mm'] {
+  return paper === '58mm' ? 58 : 80
+}
+
+/** Bloque 4A: tamaño de papel que corresponde a un ancho de rollo guardado por una versión anterior. */
+export function paperForWidth(width: AppSettings['ticket.width_mm']): AppSettings['ticket.paper_size'] {
+  return width === 58 ? '58mm' : '80mm'
 }

@@ -4,6 +4,7 @@ import type { ProductDto } from '@shared/types'
 import { Input } from '@/components/ui/primitives'
 import { api, call, errorMessage } from '@/lib/api'
 import { money } from '@/lib/utils'
+import { ProductThumb } from './ProductThumb'
 
 /** Busca por nombre (FTS5) o por código; Enter con un código escaneado lo selecciona directo. */
 export function ProductPicker({
@@ -110,9 +111,13 @@ export function ProductPicker({
               onClick={() => pick(p)}
               className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm ${i === highlight ? 'bg-primary-soft' : 'hover:bg-muted'}`}
             >
-              <span>
-                {p.name} <span className="text-xs text-muted-foreground">{p.internalCode}</span>
-                {!p.isActive && <span className="ml-1 text-xs text-destructive">(inactivo)</span>}
+              <span className="flex min-w-0 items-center gap-2.5">
+                {/* Bloque 4A: miniatura en los resultados de búsqueda. */}
+                <ProductThumb imagePath={p.imagePath} name={p.name} className="size-8" />
+                <span className="min-w-0">
+                  {p.name} <span className="text-xs text-muted-foreground">{p.internalCode}</span>
+                  {!p.isActive && <span className="ml-1 text-xs text-destructive">(inactivo)</span>}
+                </span>
               </span>
               <span className="font-semibold tabular-nums">{money(p.salePrice)}</span>
             </button>

@@ -45,7 +45,9 @@ export const products = sqliteTable(
     isPerishable: integer('is_perishable', { mode: 'boolean' }).notNull().default(false),
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
     createdAt: text('created_at').notNull(),
-    updatedAt: text('updated_at').notNull()
+    updatedAt: text('updated_at').notNull(),
+    /** Bloque 4A (migración 0002): nombre `<uuid>.<ext>` en <userData>/product-images; nunca una ruta. */
+    imagePath: text('image_path')
   },
   () => [
     // El índice por nombre con COLLATE NOCASE se crea en la migración 0001.

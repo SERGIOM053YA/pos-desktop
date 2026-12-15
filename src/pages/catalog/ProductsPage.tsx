@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Package, Plus, ScanBarcode, Search } from 'lucide-react'
+import { FileSpreadsheet, Package, Plus, ScanBarcode, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ProductDto } from '@shared/types'
 import { useSession } from '@/app/session'
 import type { PageProps } from '@/app/Shell'
+import { ProductThumb } from '@/components/ProductThumb'
 import { Button } from '@/components/ui/button'
 import { Alert, Badge, Card, EmptyRow, Input, PageHeader, Select, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
 import { api, call, errorMessage } from '@/lib/api'
@@ -13,12 +14,14 @@ import { ProductEditor } from './ProductEditor'
 
 const PAGE_SIZE = 50
 
-export function ProductsPage(_props: PageProps) {
+export function ProductsPage({ intent }: PageProps) {
   const { can } = useSession()
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
   const [categoryId, setCategoryId] = useState<number | null>(null)
   const [includeInactive, setIncludeInactive] = useState(false)
+  // Bloque 4A: el aviso de stock bajo (sin permiso de Inventario) abre el catálogo ya filtrado.
+  const [lowStockOnly, setLowStockOnly] = useState(intent?.productsFilter === 'lowStock')
   const [offset, setOffset] = useState(0)
   const [editing, setEditing] = useState<{ productId: number | null; code?: string } | null>(null)
   const [scan, setScan] = useState('')
@@ -47,8 +50,8 @@ export function ProductsPage(_props: PageProps) {
 
   const categories = useLoad(() => call(api().catalog.categories({ includeInactive: false })), [])
   const products = useLoad(
-    () => call(api().products.search({ query: debounced, categoryId, includeInactive, limit: PAGE_SIZE, offset })),
-    [debounced, categoryId, includeInactive, offset]
+    () => call(api().products.search({ query: debounced, categoryId, includeInactive, lowStockOnly, limit: PAGE_SIZE, offset })),
+    [debounced, categoryId, includeInactive, lowStockOnly, offset]
   )
 
   /** RF-005: lectura con escáner en modo teclado (termina con Enter). */
@@ -66,6 +69,21 @@ export function ProductsPage(_props: PageProps) {
     setScan('')
   }
 
+  /** Bloque 4A: el libro se genera en Main; aquí solo se informa éxito, cancelación o error. */
+  const [exporting, setExporting] = useState(false)
+  const exportExcel = async () => {
+    setExporting(true)
+    try {
+      const path = await call(api().products.exportExcel())
+      if (path === null) toast.info('Exportación cancelada')
+      else toast.success('Catálogo exportado a Excel', { description: path })
+    } catch (err) {
+      toast.error(`No se pudo exportar el catálogo: ${errorMessage(err)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const total = products.data?.total ?? 0
   return (
     <div>
@@ -73,12 +91,16 @@ export function ProductsPage(_props: PageProps) {
         title="Productos"
         description="Catálogo con precios, códigos de barras y existencia por lotes."
         actions={
-          can('products.manage') &&
-          can('prices.manage') && (
-            <Button onClick={() => setEditing({ productId: null })}>
-              <Plus /> Nuevo producto
+          <>
+            <Button variant="outline" onClick={() => void exportExcel()} disabled={exporting} aria-busy={exporting}>
+              <FileSpreadsheet /> {exporting ? 'Exportando…' : 'Exportar Excel'}
             </Button>
-          )
+            {can('products.manage') && can('prices.manage') && (
+              <Button onClick={() => setEditing({ productId: null })}>
+                <Plus /> Nuevo producto
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -107,6 +129,18 @@ export function ProductsPage(_props: PageProps) {
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="size-4" checked={includeInactive} onChange={(e) => setIncludeInactive(e.target.checked)} />
             Incluir inactivos
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={lowStockOnly}
+              onChange={(e) => {
+                setLowStockOnly(e.target.checked)
+                setOffset(0)
+              }}
+            />
+            Solo stock mínimo
           </label>
           <form onSubmit={onScan} className="relative w-64">
             <ScanBarcode className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
@@ -143,6 +177,7 @@ export function ProductsPage(_props: PageProps) {
         <Table>
           <THead>
             <Tr>
+              <Th className="w-14"><span className="sr-only">Imagen</span></Th>
               <Th>Código</Th>
               <Th>Producto</Th>
               <Th>Categoría</Th>
@@ -154,12 +189,19 @@ export function ProductsPage(_props: PageProps) {
           </THead>
           <TBody>
             {!products.loading && products.data?.items.length === 0 && (
-              <EmptyRow colSpan={7} icon={Package}>
-                {debounced ? 'Sin resultados para la búsqueda.' : 'Aún no hay productos registrados.'}
+              <EmptyRow colSpan={8} icon={Package}>
+                {debounced
+                  ? 'Sin resultados para la búsqueda.'
+                  : lowStockOnly
+                    ? 'Ningún producto está en su stock mínimo.'
+                    : 'Aún no hay productos registrados.'}
               </EmptyRow>
             )}
             {products.data?.items.map((p) => (
               <Tr key={p.id} className="cursor-pointer" onClick={() => setEditing({ productId: p.id })}>
+                <Td className="w-14 py-1.5">
+                  <ProductThumb imagePath={p.imagePath} name={p.name} />
+                </Td>
                 <Td className="font-mono text-xs">
                   {p.internalCode}
                   {p.primaryBarcode && <div className="text-muted-foreground">{p.primaryBarcode}</div>}

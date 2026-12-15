@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent } from 'react'
 import {
+  AlertTriangle,
   BarChart3,
   Boxes,
   DatabaseBackup,
@@ -18,8 +19,8 @@ import {
   Users,
   Wallet
 } from 'lucide-react'
-import type { PermissionKey } from '@shared/permissions'
-import type { CashRegisterDto } from '@shared/types'
+import { canSeeStockAlerts, type PermissionKey } from '@shared/permissions'
+import type { CashRegisterDto, LowStockSummary } from '@shared/types'
 import { AppLogo } from '@/components/AppLogo'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Dialog } from '@/components/ui/dialog'
@@ -33,6 +34,7 @@ import { DashboardPage } from '@/pages/DashboardPage'
 import { PosPage } from '@/pages/pos/PosPage'
 import { SalesPage } from '@/pages/sales/SalesPage'
 import { CashStatusContext } from './cash-status'
+import { StockAlertsContext } from './stock-alerts'
 import { useSession } from './session'
 
 /*
@@ -77,8 +79,17 @@ export type PageId =
   | 'transfers'
   | 'products' | 'categories' | 'inventory' | 'receipt' | 'users' | 'roles' | 'settings' | 'backups' | 'reports' | 'audit'
 
+/** Bloque 4A: destino dentro de una pantalla (p. ej. Inventario directo en la vista de stock bajo). */
+export interface PageIntent {
+  inventoryTab?: 'product' | 'alerts' | 'movements'
+  /** Bloque 4A: abrir Productos filtrado a stock mínimo (aviso de stock bajo sin permiso de Inventario). */
+  productsFilter?: 'lowStock'
+}
+
 export interface PageProps {
-  navigate: (page: PageId) => void
+  navigate: (page: PageId, intent?: PageIntent) => void
+  /** Destino pedido al navegar; cada navegación lo reemplaza. */
+  intent?: PageIntent
 }
 
 type GroupId = 'operation' | 'catalog' | 'admin'
@@ -118,6 +129,9 @@ const NAV: NavItem[] = [
   { id: 'audit', label: 'Auditoría', group: 'admin', icon: FileSearch, anyOf: ['audit.view'] }
 ]
 
+/** Bloque 4A: además de los avisos de las pantallas, el contador de stock bajo se refresca cada minuto. */
+const STOCK_REFRESH_MS = 60_000
+
 /** Pantallas donde cambia el estado de la caja: al salir de ellas se refresca el indicador. */
 const CASH_PAGES: ReadonlySet<PageId> = new Set<PageId>(['cash', 'pos'])
 
@@ -139,7 +153,13 @@ const initials = (name: string | undefined) =>
 export function Shell() {
   const { session, can, logout } = useSession()
   // El punto de venta es la pantalla de inicio para quien vende.
-  const [page, setPage] = useState<PageId>(() => (can('sales.create') ? 'pos' : 'dashboard'))
+  const [page, setPageState] = useState<PageId>(() => (can('sales.create') ? 'pos' : 'dashboard'))
+  // Bloque 4A: destino dentro de la pantalla; `seq` vuelve a montar la pantalla aunque ya esté abierta.
+  const [intent, setIntent] = useState<{ value: PageIntent | undefined; seq: number }>({ value: undefined, seq: 0 })
+  const setPage = useCallback((next: PageId, target?: PageIntent) => {
+    setPageState(next)
+    setIntent((prev) => (target ? { value: target, seq: prev.seq + 1 } : { value: undefined, seq: prev.seq }))
+  }, [])
   const [changingPassword, setChangingPassword] = useState(false)
   const [cash, setCash] = useState<CashState>({ state: 'loading' })
   const items = NAV.filter((n) => n.anyOf.length === 0 || n.anyOf.some((p) => can(p)))
@@ -187,6 +207,34 @@ export function Shell() {
     const t = window.setTimeout(() => void refreshCash(), 2000)
     return () => window.clearTimeout(t)
   }, [cash.state, refreshCash])
+
+  // Bloque 4A: contador en vivo de stock bajo (existencia vigente ≤ mínima, sin lotes caducados). Solo con
+  // permiso de inventario o de productos (mismo criterio que el aviso tras la venta). Se actualiza al montar, al cambiar de pantalla, cada minuto y cuando una pantalla
+  // avisa que el inventario cambió (p. ej. tras una venta).
+  const canStock = canSeeStockAlerts(can)
+  // Con Inventario lleva a sus alertas; quien solo ve Productos va al catálogo filtrado a stock mínimo.
+  const stockTarget = can('inventory.view') ? 'inventory' : 'products'
+  const [lowStock, setLowStock] = useState<LowStockSummary | null>(null)
+  const stockSeq = useRef(0)
+  const refreshStock = useCallback(async () => {
+    if (!canStock) return
+    const id = ++stockSeq.current
+    try {
+      const summary = await call(api().inventory.lowStock())
+      if (id === stockSeq.current) setLowStock(summary ?? null)
+    } catch {
+      if (id === stockSeq.current) setLowStock(null)
+    }
+  }, [canStock])
+  useEffect(() => {
+    void refreshStock()
+  }, [current.id, refreshStock])
+  useEffect(() => {
+    if (!canStock) return
+    const t = window.setInterval(() => void refreshStock(), STOCK_REFRESH_MS)
+    return () => window.clearInterval(t)
+  }, [canStock, refreshStock])
+  const stockApi = useMemo(() => ({ refresh: () => void refreshStock() }), [refreshStock])
 
   // Con poca altura el menú se desplaza: la opción activa siempre queda a la vista.
   const navRef = useRef<HTMLElement>(null)
@@ -270,16 +318,27 @@ export function Shell() {
               {current.label}
             </p>
           </div>
-          <CashIndicator cash={cash} onOpen={canOpenCash ? () => setPage('cash') : undefined} />
+          <div className="flex min-w-0 items-center gap-2">
+            {canStock && lowStock && lowStock.count > 0 && (
+              <LowStockBadge
+                count={lowStock.count}
+                target={stockTarget === 'inventory' ? 'Inventario' : 'Productos'}
+                onOpen={() => (stockTarget === 'inventory' ? setPage('inventory', { inventoryTab: 'alerts' }) : setPage('products', { productsFilter: 'lowStock' }))}
+              />
+            )}
+            <CashIndicator cash={cash} onOpen={canOpenCash ? () => setPage('cash') : undefined} />
+          </div>
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto p-4 xl:p-6">
           <CashStatusContext.Provider value={cashApi}>
-            {/* FE-001: un fallo en una pantalla (o al cargar su chunk) no tumba el menú; cambiar de pantalla monta un límite nuevo. */}
-            <ErrorBoundary key={`${current.id}:${attempt}`} area={current.label} onReset={retryPage}>
-              <Suspense fallback={<LoadingState label={`Cargando ${current.label}…`} />}>
-                <Page navigate={setPage} />
-              </Suspense>
-            </ErrorBoundary>
+            <StockAlertsContext.Provider value={stockApi}>
+              {/* FE-001: un fallo en una pantalla (o al cargar su chunk) no tumba el menú; cambiar de pantalla monta un límite nuevo. */}
+              <ErrorBoundary key={`${current.id}:${attempt}:${intent.seq}`} area={current.label} onReset={retryPage}>
+                <Suspense fallback={<LoadingState label={`Cargando ${current.label}…`} />}>
+                  <Page navigate={setPage} intent={intent.value} />
+                </Suspense>
+              </ErrorBoundary>
+            </StockAlertsContext.Provider>
           </CashStatusContext.Provider>
         </main>
       </div>
@@ -303,6 +362,28 @@ function SidebarAction({ icon: Icon, label, danger, onClick }: { icon: Component
     >
       <Icon className="size-4 shrink-0" />
       <span className="max-xl:sr-only">{label}</span>
+    </button>
+  )
+}
+
+/** Bloque 4A: aviso de stock bajo en la barra superior; lleva directo a Inventario › Alertas (o a Productos). */
+function LowStockBadge({ count, target, onOpen }: { count: number; target: 'Inventario' | 'Productos'; onOpen: () => void }) {
+  const label = `${count} ${count === 1 ? 'producto' : 'productos'} en stock mínimo o por debajo. Ir a ${target}`
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={label}
+      title={label}
+      data-testid="low-stock-badge"
+      data-count={count}
+      className="flex h-10 shrink-0 items-center gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 text-warning-strong transition-colors hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      <AlertTriangle className="size-4 shrink-0" aria-hidden />
+      <span className="text-sm font-semibold max-lg:sr-only">Stock bajo</span>
+      <span className="grid h-5 min-w-5 place-items-center rounded-full bg-warning px-1.5 text-[11px] font-bold tabular-nums text-white" aria-hidden>
+        {count > 99 ? '99+' : count}
+      </span>
     </button>
   )
 }
