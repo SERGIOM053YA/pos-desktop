@@ -26,10 +26,12 @@ const POS_TABLES = ['__drizzle_migrations', 'users', 'sales', 'backups', 'audit_
 export async function sha256File(path: string): Promise<string> {
   const hash = createHash('sha256')
   await new Promise<void>((resolvePromise, reject) => {
+    // Bloque 4B: se espera a «close» (no a «end») para que el descriptor ya esté cerrado al volver; en
+    // Windows un descriptor abierto hace fallar el renombrado o el borrado inmediato con EPERM.
     createReadStream(path)
       .on('data', (chunk) => hash.update(chunk))
-      .on('end', () => resolvePromise())
       .on('error', reject)
+      .on('close', () => resolvePromise())
   })
   return hash.digest('hex')
 }
