@@ -277,6 +277,9 @@ describe('ronda 3 · ramas pendientes', () => {
     expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('OK')
     app.handle.sqlite.prepare("UPDATE inventory_batches SET qty_received = 9007199254740993, qty_available = 9007199254740993, unit_cost = 0 WHERE product_id = ?").run(jabonId)
     expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('CONFLICT')
+    // Un lote caducado enorme solo pasa por la cantidad caducada: tampoco se redondea en silencio.
+    app.handle.sqlite.prepare("UPDATE inventory_batches SET expires_at = '2026-12-01' WHERE product_id = ?").run(jabonId)
+    expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('CONFLICT')
   })
 
   it('el costo caducado de las tarjetas respeta el filtro', () => {

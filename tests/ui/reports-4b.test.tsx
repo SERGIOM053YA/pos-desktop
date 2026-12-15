@@ -304,6 +304,7 @@ describe('Bloque 4B · ReportsPage', () => {
     expect(await screen.findByText('Queso panela')).toBeTruthy()
     expect(calls.find((c) => c.path === 'reports.inventory')!.input).toEqual({ categoryId: 3, stockStatus: 'low', expiryDays: 15 })
     expect(screen.getByText('SKUs activos')).toBeTruthy()
+    expect(screen.getByText('Valor a costo (vendible)')).toBeTruthy()
     expect(screen.getAllByText('$69.81')).toHaveLength(2)
     expect(screen.getByText('0.7 kg')).toBeTruthy()
     expect(screen.getByText('0.333 kg')).toBeTruthy()
