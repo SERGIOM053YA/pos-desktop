@@ -167,13 +167,20 @@ export function cashierSheets(r: SalesReportDto, generated: string): SheetSpec[]
 }
 
 export function topProductSheets(r: SalesReportDto, generated: string): SheetSpec[] {
+  const partial = r.topProductsTotal > r.topProducts.length
   return [
     {
       name: 'Más vendidos',
       columns: [col('#', 6, 'int'), col('Producto', 40), col('Cantidad', 12, 'qty'), col('Unidad', 8), col('Venta neta', 16, 'money'), col('Costo', 16, 'money'), col('Utilidad', 16, 'money')],
       rows: r.topProducts.map((p, i) => [i + 1, p.productName, { qty: p.qty, factor: p.factor }, commercialUnit(p.factor, p.baseUnit), p.net, p.cost, p.profit])
     },
-    paramsSheet(salesParams(r, generated))
+    // Ronda 3: si la hoja no trae todos los productos del periodo, se dice en Parámetros.
+    paramsSheet([
+      ...salesParams(r, generated),
+      ['Productos en el periodo', r.topProductsTotal],
+      ['Productos en la hoja', r.topProducts.length],
+      ['Lista completa', partial ? `No: solo los primeros ${r.topProducts.length} por venta neta` : 'Sí']
+    ])
   ]
 }
 

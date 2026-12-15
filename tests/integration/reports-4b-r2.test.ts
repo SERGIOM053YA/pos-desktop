@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ExcelJS from 'exceljs'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { CompleteSaleInput } from '@shared/schemas'
 import { AppError } from '../../electron/services/errors'
 import { addTableSheet } from '../../electron/services/report-export.service'
@@ -219,18 +219,120 @@ describe('ronda 2 · code splitting de Reportes (ALTO 3)', () => {
       return statSync(full).isDirectory() ? files(full) : /\.(tsx?|mts)$/.test(name) ? [full] : []
     })
 
-  it('ReportsPage y sus gráficos solo se cargan con import() dinámico desde fuera de pages/reports', () => {
+  /** Ruta absoluta (sin extensión) de un especificador de import: alias @/, relativo o paquete (null). */
+  const resolveSpec = (from: string, spec: string): string | null => {
+    const base = spec.startsWith('@/') ? join(SRC, spec.slice(2)) : spec.startsWith('.') ? resolve(dirname(from), spec) : null
+    return base === null ? null : base.replace(/\.(tsx?|mts|js)$/, '')
+  }
+  const REPORTS = join(SRC, 'pages', 'reports')
+
+  it('ReportsPage y sus gráficos solo se cargan con import() dinámico desde fuera de pages/reports (cualquier forma de ruta)', () => {
     const offenders: string[] = []
     for (const file of files(SRC)) {
-      const rel = relative(SRC, file).replaceAll('\\', '/')
-      if (rel.startsWith('pages/reports/')) continue
+      if (file.startsWith(REPORTS + sep)) continue
       const text = readFileSync(file, 'utf8')
-      for (const m of text.matchAll(/^\s*(?:import|export)\s[^;]*?from\s+['"]([^'"]+)['"]/gm)) {
-        if (/pages\/reports\/|\/charts['"]?$|^\.\/charts$/.test(m[1]!)) offenders.push(`${rel} → ${m[1]}`)
+      const specs = [
+        ...text.matchAll(/^\s*(?:import|export)\s[^;]*?from\s+['"]([^'"]+)['"]/gm),
+        ...text.matchAll(/^\s*import\s+['"]([^'"]+)['"]/gm)
+      ].map((m) => m[1]!)
+      for (const spec of specs) {
+        const target = resolveSpec(file, spec)
+        if (target !== null && (target === REPORTS || target.startsWith(REPORTS + sep))) offenders.push(`${relative(SRC, file)} → ${spec}`)
       }
     }
     expect(offenders).toEqual([])
     const shell = readFileSync(join(SRC, 'app/Shell.tsx'), 'utf8')
     expect(shell).toMatch(/reports:\s*\(\)\s*=>\s*import\('@\/pages\/reports\/ReportsPage'\)/)
+  })
+})
+
+describe('ronda 3 · ramas pendientes', () => {
+  let app: TestApp
+  let adminId: number
+  let sellerId: number
+  let jabonId: number
+
+  beforeEach(async () => {
+    app = await createTestApp()
+    adminId = await app.createUser('admin', 'gerente')
+    sellerId = await app.createUser('seller', 'vende1')
+    jabonId = app.services.products.create(adminId, { name: 'Jabón', unitId: unitId(app, 'pza'), salePrice: 1000 }).id
+    app.services.inventory.receive(adminId, { items: [{ productId: jabonId, qty: 100, unitCost: 600 }] })
+  })
+  afterEach(() => app.close())
+
+  const lot = (productId: number, qty: number, cost: number, expires: string | null = null) =>
+    app.handle.sqlite
+      .prepare(
+        `INSERT INTO inventory_batches (product_id, qty_received, qty_available, unit_cost, received_at, expires_at, status)
+         VALUES (?, ?, ?, ?, '2026-12-01T00:00:00.000Z', ?, 'active')`
+      )
+      .run(productId, qty, qty, cost, expires)
+
+  it('desborde del valor a precio de venta (MoneyError) y existencia fuera de entero seguro: CONFLICT controlado', async () => {
+    const caro = app.services.products.create(adminId, { name: 'Muy caro', unitId: unitId(app, 'pza'), salePrice: 1_000_000_000 }).id
+    lot(caro, 1_000_000_000, 1)
+    expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('CONFLICT')
+    app.handle.sqlite.prepare('DELETE FROM inventory_batches WHERE product_id = ?').run(caro)
+    expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('OK')
+    app.handle.sqlite.prepare("UPDATE inventory_batches SET qty_received = 9007199254740993, qty_available = 9007199254740993, unit_cost = 0 WHERE product_id = ?").run(jabonId)
+    expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('CONFLICT')
+  })
+
+  it('el costo caducado de las tarjetas respeta el filtro', () => {
+    const otro = app.services.products.create(adminId, { name: 'Leche', unitId: unitId(app, 'pza'), salePrice: 2000, minStock: 10 }).id
+    lot(otro, 3, 1500, '2026-12-01')
+    lot(jabonId, 2, 700, '2026-12-01')
+    expect(app.services.reports.inventory(adminId, {}).kpis.expiredCostValue).toBe(4500 + 1400)
+    expect(app.services.reports.inventory(adminId, { stockStatus: 'out' }).kpis.expiredCostValue).toBe(4500)
+  })
+
+  it('las transferencias pendientes sí aparecen en el detalle (solo se excluyen las rechazadas)', async () => {
+    app.services.cash.open(adminId, { openingAmount: 0 })
+    const s = await app.services.sales.complete(adminId, {
+      lines: [{ productId: jabonId, qty: 2 }],
+      payments: { cashReceived: 500, transfers: [{ amount: 1500, reference: 'SPEI-PEND' }] }
+    })
+    const t = app.services.reports.salesDetail(adminId, { from: '2026-12-09', to: '2026-12-09' }).tickets.find((x) => x.saleId === s.sale.id)!
+    expect(t.methods).toEqual(['cash', 'transfer'])
+    expect([t.cashPaid, t.transferPaid]).toEqual([500, 1500])
+  })
+
+  it('con reports.global, filtrar por cajero limita los cortes a las cajas que abrió', async () => {
+    app.services.cash.open(adminId, { openingAmount: 0 })
+    const r = (userId: number | null) => app.services.reports.sales(app.superadminId, { from: '2026-12-09', to: '2026-12-09', userId }).registers
+    expect(r(null)).toHaveLength(1)
+    expect(r(adminId)).toHaveLength(1)
+    expect(r(sellerId)).toEqual([])
+  })
+
+  it('ventas con detalle: el Main ignora tickets que mande el Renderer', async () => {
+    const out = await app.services.reportExport.build(sellerId, {
+      view: 'salesDetail',
+      filters: { from: '2026-12-09', to: '2026-12-09', tickets: [{ folio: '=CMD()' }] },
+      data: { tickets: [{ folio: 'Inventado' }] }
+    })
+    expect(out.rowCount).toBe(0)
+  })
+
+  it('el Excel de «Más vendidos» avisa si la hoja no trae todos los productos', async () => {
+    app.services.cash.open(adminId, { openingAmount: 0 })
+    const otro = app.services.products.create(adminId, { name: 'Cloro', unitId: unitId(app, 'pza'), salePrice: 500 }).id
+    app.services.inventory.receive(adminId, { items: [{ productId: otro, qty: 10, unitCost: 100 }] })
+    await app.services.sales.complete(adminId, cash([{ productId: jabonId, qty: 1 }, { productId: otro, qty: 1 }], 1500))
+    const params = async (topProducts: number) => {
+      const out = await app.services.reportExport.build(adminId, { view: 'topProducts', filters: { from: '2026-12-09', to: '2026-12-09', topProducts } })
+      const wb = new ExcelJS.Workbook()
+      await wb.xlsx.load(out.buffer as unknown as ArrayBuffer)
+      const sheet = wb.getWorksheet('Parámetros')!
+      const map = new Map<string, unknown>()
+      sheet.eachRow((row, n) => n > 1 && map.set(String(row.getCell(1).value), row.getCell(2).value))
+      return { rows: wb.getWorksheet('Más vendidos')!.rowCount - 1, map }
+    }
+    const partial = await params(1)
+    expect(partial.rows).toBe(1)
+    expect(partial.map.get('Productos en el periodo')).toBe(2)
+    expect(partial.map.get('Lista completa')).toBe('No: solo los primeros 1 por venta neta')
+    expect((await params(500)).map.get('Lista completa')).toBe('Sí')
   })
 })

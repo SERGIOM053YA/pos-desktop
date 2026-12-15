@@ -100,7 +100,7 @@ export function InventoryTab({
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <Kpi label="SKUs activos" value={String(k.activeSkus)} size="sm" />
-            <Kpi label="Valor a costo" value={money(k.costValue)} accent="primary" size="sm" />
+            <Kpi label="Valor a costo (vendible)" value={money(k.costValue)} accent="primary" size="sm" />
             <Kpi label="Valor a precio venta" value={money(k.saleValue)} accent="success" size="sm" hint={`Margen ${money(k.margin)}`} />
             <Kpi label="Stock bajo" value={String(k.lowStockCount)} accent={k.lowStockCount > 0 ? 'warning' : 'neutral'} size="sm" hint={`${k.outOfStockCount} agotados`} />
             <Kpi
