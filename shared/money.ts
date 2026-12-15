@@ -108,3 +108,47 @@ export function formatMoney(cents: Cents): string {
 export function centsToInput(cents: Cents): string {
   return formatMoney(cents).replace('$', '').replaceAll(',', '')
 }
+
+/**
+ * Bloque 4B · suma exacta de importes en centavos con BigInt. Lanza MoneyError si algún sumando o el
+ * resultado no es un entero seguro (nunca se pierde precisión en silencio).
+ */
+export function sumCents(values: Iterable<number>): Cents {
+  let total = 0n
+  for (const v of values) {
+    assertSafeInteger(v, 'importe')
+    total += BigInt(v)
+  }
+  return bigToCents(total)
+}
+
+/** Convierte un BigInt de centavos a number, solo si es un entero seguro. */
+export function bigToCents(value: bigint): Cents {
+  if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < -BigInt(Number.MAX_SAFE_INTEGER)) throw new MoneyError('Importe fuera de rango')
+  const n = Number(value)
+  return n === 0 ? 0 : n
+}
+
+/**
+ * Promedio en centavos (por ejemplo, ticket promedio = cobrado ÷ tickets) con redondeo half-up en BigInt.
+ * Sin elementos devuelve 0.
+ */
+export function averageCents(total: Cents, count: number): Cents {
+  assertSafeInteger(count, 'cantidad')
+  if (count <= 0) return 0
+  return divRoundHalfUp(total, count)
+}
+
+/**
+ * Σ(qty × costo) ÷ factor, con la suma ya hecha en enteros (BigInt) y un solo redondeo half-up.
+ * Para valorizar existencias: la suma por lote se acumula exacta y se redondea una vez por producto.
+ */
+export function bigDivRoundHalfUp(numerator: bigint, denominator: number): Cents {
+  assertSafeInteger(denominator, 'divisor')
+  if (denominator <= 0) throw new MoneyError('El divisor debe ser mayor que cero')
+  const d = BigInt(denominator)
+  const negative = numerator < 0n
+  const abs = negative ? -numerator : numerator
+  const q = (2n * abs + d) / (2n * d)
+  return bigToCents(negative ? -q : q)
+}

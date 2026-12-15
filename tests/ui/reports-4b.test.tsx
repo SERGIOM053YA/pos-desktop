@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { PermissionKey } from '@shared/permissions'
+import type { InventoryReportDto, SalesDetailDto, SalesReportDto } from '@shared/types'
+import { SessionProvider } from '@/app/session'
+import { compactMoney } from '@/pages/reports/charts'
+import { ReportsPage, reportTabs, topProductBars } from '@/pages/reports/ReportsPage'
+import { installFakeApi, SESSION } from './fake-api'
+
+const errors: unknown[][] = []
+beforeEach(() => {
+  errors.length = 0
+  vi.spyOn(console, 'error').mockImplementation((...a) => void errors.push(a))
+  vi.spyOn(console, 'warn').mockImplementation((...a) => void errors.push(a))
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  // Gráficos y pestañas sin warnings ni errores de React en jsdom.
+  expect(errors).toEqual([])
+})
+
+const fig = { salesCount: 2, gross: 52500, discounts: 0, refunds: 11500, net: 41000, cost: 35000, profit: 6000 }
+const products = Array.from({ length: 12 }, (_, i) => ({
+  productId: i + 1,
+  productName: `Producto ${String(i + 1).padStart(2, '0')}`,
+  factor: i === 11 ? 1000 : 1,
+  baseUnit: (i === 11 ? 'g' : 'piece') as 'g' | 'piece',
+  // El 12 vende poco en importe pero muchas unidades (kg).
+  qty: i === 11 ? 90_000 : 12 - i,
+  net: i === 11 ? 100 : (12 - i) * 1000,
+  cost: 0,
+  profit: 0
+}))
+
+const REPORT: SalesReportDto = {
+  from: '2026-12-01',
+  to: '2026-12-10',
+  timezone: 'America/Mexico_City',
+  userId: null,
+  userName: null,
+  totals: { ...fig, cancelledCount: 0, cancelledTotal: 0, wasteCost: 0 },
+  byDay: [
+    { day: '2026-12-09', ...fig },
+    { day: '2026-12-10', ...fig, salesCount: 0, gross: 0, net: -11500 }
+  ],
+  byCashier: [
+    { userId: 2, userName: 'Ana Vendedora', ...fig, averageTicket: 26250 },
+    { userId: 3, userName: 'Beto Cajero', ...fig, net: 1000, averageTicket: 1001 }
+  ],
+  topProducts: products,
+  byPayment: [],
+  registers: [
+    {
+      id: 7,
+      status: 'closed',
+      openedAt: '2026-12-09T15:00:00.000Z',
+      closedAt: '2026-12-10T02:00:00.000Z',
+      openedByName: 'Dueño',
+      closedByName: 'Gerente',
+      expectedCash: 60000,
+      countedCash: 59500,
+      difference: -500,
+      totalSales: 52500,
+      openingAmount: 10000,
+      cashSales: 52500,
+      transferSales: 3000,
+      movementsIn: 1000,
+      movementsOut: 1000,
+      cashRefunds: 2500,
+      salesCount: 2,
+      expectedCashNow: 60000
+    }
+  ]
+}
+
+const DETAIL: SalesDetailDto = {
+  from: '2026-12-01',
+  to: '2026-12-10',
+  timezone: 'America/Mexico_City',
+  userId: null,
+  userName: null,
+  status: null,
+  tickets: [
+    {
+      saleId: 5,
+      folio: 'V-000005',
+      completedAt: '2026-12-09T18:00:00.000Z',
+      userId: 2,
+      userName: 'Ana Vendedora',
+      status: 'partially_refunded',
+      methods: ['cash', 'transfer'],
+      cashPaid: 5000,
+      transferPaid: 5002,
+      subtotal: 11002,
+      discountTotal: 1000,
+      total: 10002,
+      refunded: 2000,
+      lines: [
+        { saleDetailId: 1, productId: 1, productName: 'Jamón de pavo', factor: 1000, baseUnit: 'g', qty: 500, unitPrice: 18000, discount: 818, lineTotal: 8182 },
+        { saleDetailId: 2, productId: 2, productName: 'Jabón', factor: 1, baseUnit: 'piece', qty: 2, unitPrice: 1001, discount: 182, lineTotal: 1820 }
+      ]
+    }
+  ],
+  totals: { ticketCount: 1, lineCount: 2, subtotal: 11002, discounts: 1000, total: 10002, refunded: 2000, net: 8002, cancelledCount: 0, cancelledTotal: 0 }
+}
+
+const INVENTORY: InventoryReportDto = {
+  today: '2026-12-11',
+  expiryDays: 30,
+  categoryId: null,
+  stockStatus: 'all',
+  rows: [
+    {
+      productId: 1,
+      internalCode: 'P-000001',
+      productName: 'Queso panela',
+      categoryId: 3,
+      categoryName: 'Lácteos',
+      unitCode: 'kg',
+      factor: 1000,
+      baseUnit: 'g',
+      stock: 700,
+      minStock: 500,
+      status: 'ok',
+      salePrice: 15000,
+      costValue: 6981,
+      saleValue: 10500,
+      margin: 3519,
+      expiringQty: 200,
+      expiringBatches: 1,
+      expiredQty: 333,
+      expiredBatches: 1,
+      expiredCostValue: 4111
+    }
+  ],
+  kpis: { activeSkus: 1, costValue: 6981, saleValue: 10500, margin: 3519, lowStockCount: 0, outOfStockCount: 0, expiredBatches: 1, expiringBatches: 1, expiredCostValue: 4111 }
+}
+
+function renderPage(permissions: PermissionKey[]) {
+  return render(
+    <SessionProvider initial={{ ...SESSION, permissions }}>
+      <ReportsPage navigate={() => {}} />
+    </SessionProvider>
+  )
+}
+
+const consult = () => fireEvent.click(screen.getByRole('button', { name: /^Consultar$/ }))
+const openTab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }))
+
+describe('Bloque 4B · utilidades de gráficos', () => {
+  it('moneda compacta en ejes, top 10 por importe y por unidades, pestañas por permiso', () => {
+    expect(compactMoney(0)).toBe('$0')
+    expect(compactMoney(99_50)).toBe('$99.5')
+    expect(compactMoney(1_250_000)).toBe('$12.5 mil')
+    expect(compactMoney(250_000_000)).toBe('$2.5 M')
+    expect(compactMoney(-1_150_000)).toBe('-$11.5 mil')
+    const byAmount = topProductBars(products, 'amount')
+    expect(byAmount).toHaveLength(10)
+    expect(byAmount[0]!.label).toBe('Producto 01')
+    expect(byAmount.some((b) => b.label === 'Producto 12')).toBe(false)
+    const byUnits = topProductBars(products, 'units')
+    expect(byUnits[0]).toMatchObject({ label: 'Producto 12', display: '90 kg' })
+    const can = (list: string[]) => (p: PermissionKey) => list.includes(p)
+    expect(reportTabs(can(['reports.own'])).map((t) => t.id)).toEqual(['summary', 'salesDetail', 'cashiers', 'topProducts'])
+    expect(reportTabs(can(['reports.own', 'products.view'])).map((t) => t.id)).not.toContain('inventory')
+    expect(reportTabs(can(['reports.own', 'inventory.view'])).map((t) => t.id)).toContain('inventory')
+    expect(reportTabs(can(['reports.global'])).map((t) => t.id)).toEqual(['summary', 'salesDetail', 'registers', 'inventory', 'cashiers', 'topProducts'])
+  })
+})
+
+describe('Bloque 4B · ReportsPage', () => {
+  it('resumen con tendencia; vendedores con comparativa y ticket promedio; más vendidos con métrica; cortes expandibles; exportar .xlsx', async () => {
+    const { calls } = installFakeApi({ 'reports.sales': () => REPORT, 'reports.exportExcel': () => 'C:\\Docs\\reporte.xlsx' })
+    renderPage(['reports.global'])
+    expect(screen.queryByRole('button', { name: /Exportar Excel/ })).toBeNull()
+    consult()
+    await screen.findByText('Tendencia de ventas netas')
+    const trend = screen.getByRole('img', { name: 'Tendencia de ventas netas por día' })
+    expect(within(trend).getByTitle('10/12: -$115.00')).toBeTruthy()
+
+    openTab('Vendedores')
+    const comparison = screen.getByRole('img', { name: 'Venta neta por vendedor' })
+    expect(within(comparison).getByText('Ana Vendedora')).toBeTruthy()
+    expect(screen.getByRole('columnheader', { name: 'Ticket promedio' })).toBeTruthy()
+    expect(screen.getByText('$262.50')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }))
+    expect(await screen.findByText('Reporte guardado en C:\\Docs\\reporte.xlsx')).toBeTruthy()
+    expect(calls.find((c) => c.path === 'reports.exportExcel')!.input).toEqual({
+      view: 'cashiers',
+      filters: { from: '2026-12-01', to: '2026-12-10', userId: null }
+    })
+
+    openTab('Más vendidos')
+    const chart = () => screen.getByRole('img', { name: /Top 10 por/ })
+    expect(chart().getAttribute('aria-label')).toBe('Top 10 por importe')
+    expect(within(chart()).getAllByText(/^Producto/)).toHaveLength(10)
+    expect(within(chart()).getAllByText(/^Producto/)[0]!.textContent).toBe('Producto 01')
+    expect(screen.getByText('Todos los productos (12)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Unidades' }))
+    expect(screen.getByRole('button', { name: 'Unidades' }).getAttribute('aria-pressed')).toBe('true')
+    expect(chart().getAttribute('aria-label')).toBe('Top 10 por unidades')
+    expect(within(chart()).getAllByText(/^Producto/)[0]!.textContent).toBe('Producto 12')
+    expect(within(chart()).getByText('90 kg')).toBeTruthy()
+
+    openTab('Cortes de caja')
+    expect(screen.queryByText('Fondo inicial')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Ver detalle de la caja 7' }))
+    const detail = screen.getByLabelText('Detalle de la caja 7')
+    expect(within(detail).getByText('Fondo inicial')).toBeTruthy()
+    expect(within(detail).getByText('$30.00')).toBeTruthy()
+    expect(within(detail).getByText('Gerente')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }))
+    await waitFor(() => expect(calls.filter((c) => c.path === 'reports.exportExcel')).toHaveLength(2))
+    expect(calls.filter((c) => c.path === 'reports.exportExcel')[1]!.input).toMatchObject({ view: 'registers' })
+  })
+
+  it('ventas con detalle: filtro de estado, tickets con líneas y exportación con los filtros consultados', async () => {
+    const { calls } = installFakeApi({ 'reports.salesDetail': () => DETAIL, 'reports.exportExcel': () => null })
+    renderPage(['reports.global'])
+    openTab('Ventas con detalle')
+    expect(screen.getByText('Elige el periodo y presiona Consultar.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-12-01' } })
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-12-10' } })
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'partially_refunded' } })
+    consult()
+    expect(await screen.findByText('V-000005')).toBeTruthy()
+    expect(calls.find((c) => c.path === 'reports.salesDetail')!.input).toEqual({ from: '2026-12-01', to: '2026-12-10', userId: null, status: 'partially_refunded' })
+    expect(calls.some((c) => c.path === 'reports.sales')).toBe(false)
+    expect(screen.getByText('Jamón de pavo')).toBeTruthy()
+    expect(screen.getByText('0.5 kg')).toBeTruthy()
+    expect(screen.getByText('$81.82')).toBeTruthy()
+    expect(screen.getByText('Efectivo + Transferencia')).toBeTruthy()
+    // El formulario cambia, pero el Excel usa los filtros del reporte mostrado.
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }))
+    await waitFor(() => expect(calls.some((c) => c.path === 'reports.exportExcel')).toBe(true))
+    expect(calls.find((c) => c.path === 'reports.exportExcel')!.input).toEqual({
+      view: 'salesDetail',
+      filters: { from: '2026-12-01', to: '2026-12-10', userId: null, status: null }
+    })
+  })
+
+  it('inventario: filtros, tarjetas KPI, caducados aparte y exportación', async () => {
+    const { calls } = installFakeApi({
+      'catalog.categories': () => [{ id: 3, name: 'Lácteos', isActive: true }],
+      'reports.inventory': () => INVENTORY,
+      'reports.exportExcel': () => 'C:\\Docs\\inventario.xlsx'
+    })
+    renderPage(['reports.global'])
+    openTab('Inventario')
+    expect(screen.queryByLabelText('Desde')).toBeNull()
+    await screen.findByRole('option', { name: 'Lácteos' })
+    fireEvent.change(screen.getByLabelText('Categoría'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('Estado de stock'), { target: { value: 'low' } })
+    fireEvent.change(screen.getByLabelText('Caduca en (días)'), { target: { value: '0' } })
+    expect((screen.getByRole('button', { name: /Consultar inventario/ }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Caduca en (días)'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('button', { name: /Consultar inventario/ }))
+    expect(await screen.findByText('Queso panela')).toBeTruthy()
+    expect(calls.find((c) => c.path === 'reports.inventory')!.input).toEqual({ categoryId: 3, stockStatus: 'low', expiryDays: 15 })
+    expect(screen.getByText('SKUs activos')).toBeTruthy()
+    expect(screen.getAllByText('$69.81')).toHaveLength(2)
+    expect(screen.getByText('0.7 kg')).toBeTruthy()
+    expect(screen.getByText('0.333 kg')).toBeTruthy()
+    expect(screen.getByText('1 / 1')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }))
+    expect(await screen.findByText('Reporte guardado en C:\\Docs\\inventario.xlsx')).toBeTruthy()
+    expect(calls.find((c) => c.path === 'reports.exportExcel')!.input).toEqual({
+      view: 'inventory',
+      filters: { categoryId: null, stockStatus: 'all', expiryDays: 30 }
+    })
+  })
+
+  it('reports.own: sin Cortes ni Inventario; vendedores sin comparativa; errores de exportación visibles', async () => {
+    const own = { ...REPORT, userId: 2, userName: 'Ana Vendedora', byCashier: [REPORT.byCashier[0]!], registers: [] }
+    const { calls } = installFakeApi({
+      'reports.sales': () => own,
+      'reports.exportExcel': () => {
+        throw new Error('No se pudo guardar «vendedores.xlsx»: está abierto en otro programa')
+      }
+    })
+    renderPage(['reports.own', 'products.view'])
+    expect(screen.queryByRole('tab', { name: 'Cortes de caja' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Inventario' })).toBeNull()
+    consult()
+    await screen.findByText('Tendencia de ventas netas')
+    expect(calls.find((c) => c.path === 'reports.sales')!.input).toEqual({ from: expect.any(String), to: expect.any(String), userId: null })
+    openTab('Vendedores')
+    expect(screen.queryByRole('img', { name: 'Venta neta por vendedor' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }))
+    expect(await screen.findByText(/abierto en otro programa/)).toBeTruthy()
+    // reports.own nunca manda otro cajero: userId null, el Main fija al usuario autenticado.
+    expect(calls.find((c) => c.path === 'reports.exportExcel')!.input).toMatchObject({ view: 'cashiers', filters: { userId: null } })
+  })
+})

@@ -21,8 +21,8 @@ const REPORT: SalesReportDto = {
   totals: { ...figures, cancelledCount: 1, cancelledTotal: 2500, wasteCost: 6000 },
   byDay: [{ day: '2026-12-09', ...figures }],
   byCashier: [
-    { userId: 2, userName: 'Ana Vendedora', ...figures },
-    { userId: 1, userName: 'Dueño', ...figures, salesCount: 0 }
+    { userId: 2, userName: 'Ana Vendedora', ...figures, averageTicket: 26250 },
+    { userId: 1, userName: 'Dueño', ...figures, salesCount: 0, averageTicket: 0 }
   ],
   topProducts: [{ productId: 7, productName: 'Jamón de pavo', factor: 1000, baseUnit: 'g', qty: 2000, net: 36000, cost: 32000, profit: 4000 }],
   byPayment: [
@@ -39,7 +39,16 @@ const REPORT: SalesReportDto = {
       expectedCash: 60000,
       countedCash: 59500,
       difference: -500,
-      totalSales: 52500
+      totalSales: 52500,
+      status: 'closed',
+      openingAmount: 10000,
+      cashSales: 52500,
+      transferSales: 0,
+      movementsIn: 0,
+      movementsOut: 0,
+      cashRefunds: 2500,
+      salesCount: 2,
+      expectedCashNow: 60000
     }
   ]
 }

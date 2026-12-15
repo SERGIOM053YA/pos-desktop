@@ -1,0 +1,88 @@
+import { Fragment } from 'react'
+import type { SaleDetailStatus, SalesDetailDto } from '@shared/types'
+import { Badge, Card, CardHeader, EmptyRow, Kpi, Table, TBody, Td, Th, THead, Tr, type BadgeTone } from '@/components/ui/primitives'
+import { formatDateTime, money, qty } from '@/lib/utils'
+
+export const STATUS_LABEL: Record<SaleDetailStatus, string> = {
+  completed: 'Completada',
+  partially_refunded: 'Devolución parcial',
+  refunded: 'Devuelta',
+  cancelled: 'Cancelada'
+}
+
+const STATUS_TONE: Record<SaleDetailStatus, BadgeTone> = {
+  completed: 'success',
+  partially_refunded: 'warning',
+  refunded: 'warning',
+  cancelled: 'danger'
+}
+
+const METHOD = { cash: 'Efectivo', transfer: 'Transferencia' } as const
+
+/** Bloque 4B · ventas con detalle: cada ticket con sus líneas, descuento prorrateado y pagos. */
+export function SalesDetailTab({ report }: { report: SalesDetailDto }) {
+  const t = report.totals
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi label={`Tickets vigentes (${t.ticketCount})`} value={money(t.total)} accent="primary" />
+        <Kpi label="Descuentos" value={money(t.discounts)} size="sm" />
+        <Kpi label="Devuelto de estos tickets" value={money(t.refunded)} accent={t.refunded > 0 ? 'warning' : 'neutral'} size="sm" />
+        <Kpi label={`Cancelados (${t.cancelledCount})`} value={money(t.cancelledTotal)} size="sm" />
+      </div>
+      <Card>
+        <CardHeader
+          title="Ventas con detalle"
+          description="Una fila por ticket y debajo sus productos. El descuento de cada línea ya está prorrateado; los cancelados no suman a los totales."
+        />
+        <Table>
+          <THead>
+            <Tr>
+              <Th>Folio</Th>
+              <Th>Fecha</Th>
+              <Th>Cajero</Th>
+              <Th>Estado</Th>
+              <Th>Pago</Th>
+              <Th className="text-right">Cantidad</Th>
+              <Th className="text-right">Precio</Th>
+              <Th className="text-right">Descuento</Th>
+              <Th className="text-right">Importe</Th>
+            </Tr>
+          </THead>
+          <TBody>
+            {report.tickets.length === 0 && <EmptyRow colSpan={9}>Sin ventas en el periodo.</EmptyRow>}
+            {report.tickets.map((k) => (
+              <Fragment key={k.saleId}>
+                <Tr className="bg-slate-50/70">
+                  <Td className="font-medium">{k.folio ?? `#${k.saleId}`}</Td>
+                  <Td className="whitespace-nowrap">{formatDateTime(k.completedAt)}</Td>
+                  <Td>{k.userName}</Td>
+                  <Td>
+                    <Badge tone={STATUS_TONE[k.status]}>{STATUS_LABEL[k.status]}</Badge>
+                  </Td>
+                  <Td>{k.methods.map((m) => METHOD[m]).join(' + ') || '—'}</Td>
+                  <Td />
+                  <Td />
+                  <Td className="text-right tabular-nums">{money(k.discountTotal)}</Td>
+                  <Td className="text-right font-semibold tabular-nums">{money(k.total)}</Td>
+                </Tr>
+                {k.lines.map((l) => (
+                  <Tr key={l.saleDetailId}>
+                    <Td />
+                    <Td colSpan={4} className="pl-6 text-muted-foreground">
+                      {l.productName}
+                    </Td>
+                    <Td className="text-right tabular-nums">{qty(l.qty, l.factor, l.baseUnit)}</Td>
+                    <Td className="text-right tabular-nums">{money(l.unitPrice)}</Td>
+                    <Td className="text-right tabular-nums">{money(l.discount)}</Td>
+                    <Td className="text-right tabular-nums">{money(l.lineTotal)}</Td>
+                  </Tr>
+                ))}
+              </Fragment>
+            ))}
+          </TBody>
+        </Table>
+      </Card>
+    </>
+  )
+}

@@ -1,16 +1,22 @@
-import { lineAmount } from '@shared/money'
-import { salesReportSchema } from '@shared/schemas'
+import { averageCents, bigDivRoundHalfUp, lineAmount, mulDivRoundHalfUp, sumCents } from '@shared/money'
+import { INVENTORY_REPORT_PERMISSIONS } from '@shared/permissions'
+import { inventoryReportSchema, salesDetailSchema, salesReportSchema } from '@shared/schemas'
 import type {
+  InventoryReportDto,
+  InventoryReportRow,
+  InventoryStockStatus,
   ReportCashierRow,
   ReportDayRow,
   ReportFigures,
   ReportPaymentRow,
   ReportProductRow,
+  SalesDetailDto,
+  SalesDetailTicket,
   SalesReportDto
 } from '@shared/types'
 import type { ReportRefundMovement, ReportRepository, ReportScope } from '../database/repositories/report.repository'
 import { addDays, localDate, startOfLocalDayUtc } from '../lib/time'
-import type { AccessService } from './access.service'
+import type { AccessService, Actor } from './access.service'
 import type { ServiceContext } from './context'
 import { forbidden } from './errors'
 import type { SettingsService } from './settings.service'
@@ -67,18 +73,31 @@ export class ReportService {
     private readonly repo: ReportRepository
   ) {}
 
-  sales(actorId: number, input: unknown): SalesReportDto {
-    const data = salesReportSchema.parse(input)
+  /**
+   * Permiso y alcance de un reporte de ventas. Con reports.own el vendedor queda fijado al usuario
+   * autenticado; pedir a otro cajero es FORBIDDEN. El rango se corta en días locales (RNF-008).
+   */
+  private salesScope(actorId: number, data: { from: string; to: string; userId: number | null }): { actor: Actor; scope: ReportScope; tz: string } {
     const actor = this.access.requireAny(actorId, ['reports.global', 'reports.own'])
     const global = actor.permissions.has('reports.global')
     if (!global && data.userId !== null && data.userId !== actor.userId) throw forbidden('Solo puedes consultar tus ventas')
-    const userId = global ? data.userId : actor.userId
     const tz = this.settings.get('app.timezone')
     const scope: ReportScope = {
       fromIso: startOfLocalDayUtc(data.from, tz),
       toIso: startOfLocalDayUtc(addDays(data.to, 1), tz),
-      userId
+      userId: global ? data.userId : actor.userId
     }
+    return { actor, scope, tz }
+  }
+
+  private userName(userId: number | null): string | null {
+    return userId === null ? null : (this.ctx.repos.users.findById(userId)?.fullName ?? null)
+  }
+
+  sales(actorId: number, input: unknown): SalesReportDto {
+    const data = salesReportSchema.parse(input)
+    const { scope, tz } = this.salesScope(actorId, data)
+    const userId = scope.userId
     const day = (iso: string) => localDate(new Date(iso), tz)
 
     const totals = emptyFigures()
@@ -86,7 +105,7 @@ export class ReportService {
     const byCashier = new Map<number, ReportCashierRow>()
     const dayOf = (d: string) => byDay.get(d) ?? byDay.set(d, emptyFigures()).get(d)!
     const cashierOf = (id: number, name: string) =>
-      byCashier.get(id) ?? byCashier.set(id, { userId: id, userName: name, ...emptyFigures() }).get(id)!
+      byCashier.get(id) ?? byCashier.set(id, { userId: id, userName: name, ...emptyFigures(), averageTicket: 0 }).get(id)!
 
     for (const s of this.repo.sales(scope)) {
       for (const f of [totals, dayOf(day(s.completedAt)), cashierOf(s.userId, s.userName)]) {
@@ -152,20 +171,110 @@ export class ReportService {
     const cancelled = this.repo.cancelled(scope)
     close(totals)
     const days: ReportDayRow[] = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, f]) => ({ day: d, ...close(f) }))
-    const cashiers = [...byCashier.values()].map((c) => ({ ...c, ...close(c) })).sort((a, b) => b.net - a.net)
+    // Bloque 4B: ticket promedio = cobrado ÷ tickets, half-up en BigInt.
+    const cashiers = [...byCashier.values()]
+      .map((c) => ({ ...c, ...close(c), averageTicket: averageCents(c.gross, c.salesCount) }))
+      .sort((a, b) => b.net - a.net)
 
     return {
       from: data.from,
       to: data.to,
       timezone: tz,
       userId,
-      userName: userId === null ? null : (this.ctx.repos.users.findById(userId)?.fullName ?? null),
+      userName: this.userName(userId),
       totals: { ...totals, cancelledCount: cancelled.count, cancelledTotal: cancelled.total, wasteCost: costs.waste },
       byDay: days,
       byCashier: cashiers,
       topProducts,
       byPayment,
       registers: this.repo.registers(scope)
+    }
+  }
+
+  /**
+   * Bloque 4B · ventas con detalle: cada ticket con sus líneas y pagos. Tres consultas acotadas al filtro
+   * (sin N+1) agrupadas en memoria. Los totales vigentes no cuentan tickets cancelados; estos se suman aparte.
+   */
+  salesDetail(actorId: number, input: unknown): SalesDetailDto {
+    const data = salesDetailSchema.parse(input)
+    const { scope, tz } = this.salesScope(actorId, data)
+    const tickets = new Map<number, SalesDetailTicket>()
+    for (const t of this.repo.detailTickets(scope, data.status)) {
+      tickets.set(t.saleId, { ...t, methods: [], cashPaid: 0, transferPaid: 0, lines: [] })
+    }
+    for (const p of this.repo.detailPayments(scope, data.status)) {
+      const t = tickets.get(p.saleId)
+      if (!t) continue
+      if (p.method === 'cash') t.cashPaid += p.amount
+      else t.transferPaid += p.amount
+      if (!t.methods.includes(p.method)) t.methods.push(p.method)
+    }
+    for (const { saleId, ...line } of this.repo.detailLines(scope, data.status)) {
+      tickets.get(saleId)?.lines.push(line)
+    }
+    const list = [...tickets.values()]
+    const live = list.filter((t) => t.status !== 'cancelled')
+    const cancelled = list.filter((t) => t.status === 'cancelled')
+    const total = sumCents(live.map((t) => t.total))
+    const refunded = sumCents(live.map((t) => t.refunded))
+    return {
+      from: data.from,
+      to: data.to,
+      timezone: tz,
+      userId: scope.userId,
+      userName: this.userName(scope.userId),
+      status: data.status,
+      tickets: list,
+      totals: {
+        ticketCount: live.length,
+        lineCount: live.reduce((n, t) => n + t.lines.length, 0),
+        subtotal: sumCents(live.map((t) => t.subtotal)),
+        discounts: sumCents(live.map((t) => t.discountTotal)),
+        total,
+        refunded,
+        net: total - refunded,
+        cancelledCount: cancelled.length,
+        cancelledTotal: sumCents(cancelled.map((t) => t.total))
+      }
+    }
+  }
+
+  /**
+   * Bloque 4B · inventario valorizado. Stock vendible sin lotes caducados (DB-004); la valorización a costo
+   * usa el costo real de cada lote vigente (Σ qty × costo en BigInt, un redondeo por producto) y la de venta
+   * el precio vigente. Lo caducado se informa aparte y nunca se suma al stock ni al valor vendible.
+   */
+  inventory(actorId: number, input: unknown): InventoryReportDto {
+    this.access.requireAny(actorId, INVENTORY_REPORT_PERMISSIONS)
+    const data = inventoryReportSchema.parse(input ?? {})
+    const today = localDate(this.ctx.clock.now(), this.settings.get('app.timezone'))
+    const until = addDays(today, data.expiryDays)
+    const all: InventoryReportRow[] = this.repo.inventory(today, until, data.categoryId).map(({ costRaw, expiredCostRaw, ...r }) => {
+      const costValue = bigDivRoundHalfUp(costRaw, r.factor)
+      const saleValue = mulDivRoundHalfUp(r.stock, r.salePrice, r.factor)
+      const status: InventoryStockStatus = r.stock <= 0 ? 'out' : r.stock <= r.minStock ? 'low' : 'ok'
+      return { ...r, status, costValue, saleValue, margin: saleValue - costValue, expiredCostValue: bigDivRoundHalfUp(expiredCostRaw, r.factor) }
+    })
+    const rows = all.filter((r) => (data.stockStatus === 'all' ? true : data.stockStatus === 'out' ? r.status === 'out' : r.status !== 'ok'))
+    const costValue = sumCents(rows.map((r) => r.costValue))
+    const saleValue = sumCents(rows.map((r) => r.saleValue))
+    return {
+      today,
+      expiryDays: data.expiryDays,
+      categoryId: data.categoryId,
+      stockStatus: data.stockStatus,
+      rows,
+      kpis: {
+        activeSkus: rows.length,
+        costValue,
+        saleValue,
+        margin: saleValue - costValue,
+        lowStockCount: rows.filter((r) => r.status !== 'ok').length,
+        outOfStockCount: rows.filter((r) => r.status === 'out').length,
+        expiredBatches: rows.reduce((n, r) => n + r.expiredBatches, 0),
+        expiringBatches: rows.reduce((n, r) => n + r.expiringBatches, 0),
+        expiredCostValue: sumCents(rows.map((r) => r.expiredCostValue))
+      }
     }
   }
 }

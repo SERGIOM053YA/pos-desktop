@@ -42,6 +42,21 @@ export function localDate(date: Date, timeZone: string): string {
   return `${get('year')}-${get('month')}-${get('day')}`
 }
 
+/** Bloque 4B · fecha y hora «YYYY-MM-DD HH:mm» en la zona horaria indicada (para exportaciones). */
+export function localDateTime(iso: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  }).formatToParts(new Date(iso))
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`
+}
+
 /** Suma días a una fecha YYYY-MM-DD sin depender de la zona horaria local del equipo. */
 export function addDays(dateOnly: string, days: number): string {
   const [y, m, d] = dateOnly.split('-').map(Number) as [number, number, number]

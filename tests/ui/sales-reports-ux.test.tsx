@@ -108,7 +108,7 @@ const EMPTY_REPORT: SalesReportDto = {
   userName: null,
   totals: { salesCount: 0, gross: 0, discounts: 0, refunds: 0, net: 0, cost: 0, profit: 0, cancelledCount: 0, cancelledTotal: 0, wasteCost: 0 },
   byDay: [],
-  byCashier: [{ userId: 9, userName: 'Cajero del periodo', salesCount: 1, gross: 0, discounts: 0, refunds: 0, net: 0, cost: 0, profit: 0 }],
+  byCashier: [{ userId: 9, userName: 'Cajero del periodo', salesCount: 1, gross: 0, discounts: 0, refunds: 0, net: 0, cost: 0, profit: 0, averageTicket: 0 }],
   topProducts: [],
   byPayment: [],
   registers: []

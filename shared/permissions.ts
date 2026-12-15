@@ -109,3 +109,13 @@ export const STOCK_ALERT_PERMISSIONS: PermissionKey[] = ['inventory.view', 'prod
 export function canSeeStockAlerts(has: (permission: PermissionKey) => boolean): boolean {
   return STOCK_ALERT_PERMISSIONS.some((p) => has(p))
 }
+
+/**
+ * Bloque 4B: quién consulta el reporte de inventario valorizado (costos y márgenes). Un mismo criterio en
+ * Main y en la interfaz: consultar inventario o tener reportes globales. `products.view` solo (Vendedor) no basta.
+ */
+export const INVENTORY_REPORT_PERMISSIONS: PermissionKey[] = ['inventory.view', 'reports.global']
+
+export function canSeeInventoryReport(has: (permission: PermissionKey) => boolean): boolean {
+  return INVENTORY_REPORT_PERMISSIONS.some((p) => has(p))
+}
