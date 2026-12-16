@@ -175,7 +175,7 @@ export class LicenseService {
       throw new AppError('LICENSE_INVALID', 'Ese ajuste de reloj ya se usó en este equipo; pide uno nuevo al dueño')
     }
     if (now < from || now > until) {
-      throw new AppError('LICENSE_INVALID', 'El ajuste de reloj ya no es válido (dura 72 h desde que se emite); pide uno nuevo con la fecha correcta en el equipo')
+      throw new AppError('LICENSE_INVALID', 'El ajuste de reloj ya no es válido (fuera de su ventana de 48 h desde que se emite); pide uno nuevo con la fecha correcta en el equipo')
     }
     const before = this.evaluate()
     this.ctx.handle.transaction(() => {

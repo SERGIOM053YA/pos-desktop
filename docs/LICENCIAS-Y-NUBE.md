@@ -42,6 +42,8 @@ huella: se aplica una sola vez y dentro de sus 48 h.
   es impedir el abuso casual (copiar la base, atrasar el reloj, reutilizar claves), no un ataque dedicado.
 - La huella usa el MachineGuid de Windows: un administrador puede cambiarlo y las VM clonadas lo comparten.
   Cambiar de PC requiere una licencia nueva.
+- Un `clock_reset` emitido y NO usado puede aplicarse una vez más tarde si el cliente regresa el reloj a
+  su ventana de 48 h. Emítelo solo cuando el cliente esté listo para pegarlo.
 - La prueba de 30 días no se firma: se ancla a la base, a una copia en `userData` y al primer registro de
   auditoría. Borrar todo (reinstalar desde cero sin datos) reinicia la prueba.
 

@@ -693,3 +693,20 @@ describe('Ronda 3 (N-01, N-04, N-05)', () => {
     expect(again.status().state).toBe('clock_tampered')
   })
 })
+
+describe('Ronda 3, árbitro final (H-01)', () => {
+  it('restaurar una base anterior al ajuste no permite reutilizarlo: la copia de userData lo recuerda', async () => {
+    const a = await boot()
+    const r = await loggedIn(a)
+    const resetAt = a.clock.now().toISOString()
+    const reset = issue('clock_reset', resetAt, 2)
+    await r.ok(IPC.license.activate, { token: reset })
+    // Otra base (como una restaurada de antes del ajuste: sin fila ni auditoría del ajuste), misma copia.
+    const b = await createTestApp({ license: { machineId: MACHINE, publicKeyPem: keys.publicPem, mirrorFile: join(dir, 'license-state.json') } }, new FixedClock(resetAt))
+    try {
+      expect(() => b.services.license.activate(b.superadminId, { token: reset })).toThrow(/ya se usó/)
+    } finally {
+      b.close()
+    }
+  })
+})
