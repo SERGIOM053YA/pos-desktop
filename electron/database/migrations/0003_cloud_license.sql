@@ -6,6 +6,10 @@ CREATE TABLE `license_state` (
 	`trial_started_at` text NOT NULL,
 	`trial_machine_id` text NOT NULL,
 	`last_seen_at` text NOT NULL,
+	`last_observed_at` text,
+	`rollback_ms` integer DEFAULT 0 NOT NULL,
+	`activity_floor_audit_id` integer DEFAULT 0 NOT NULL,
+	`activity_floor_sale_id` integer DEFAULT 0 NOT NULL,
 	`updated_at` text NOT NULL,
 	CONSTRAINT "license_state_singleton_check" CHECK(id = 1)
 );

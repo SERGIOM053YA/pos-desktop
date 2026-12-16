@@ -1,8 +1,8 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { loadPublicKey, MACHINE_ID_PATTERN, parsePayload, TOKEN_PREFIX, verifyLicense, type LicensePayload } from '../../electron/services/license-token'
+import { CLOCK_RESET_MAX_MS, loadPublicKey, MACHINE_ID_PATTERN, parsePayload, TOKEN_PREFIX, verifyLicense, type LicensePayload } from '../../electron/services/license-token'
 import { loadPrivateKey, newLicenseId, signLicense } from '../../tools/license-signer'
-import { formatMachineId, resolveMachineId, type MachineIdDeps } from '../../electron/services/machine-id'
+import { formatMachineId, regExePath, resolveMachineId, type MachineIdDeps } from '../../electron/services/machine-id'
 import { LICENSE_PUBLIC_KEY_PEM } from '../../electron/services/license-public-key'
 
 /** Par Ed25519 real generado en memoria para cada bloque de pruebas. */
@@ -223,5 +223,27 @@ describe('tokens Ed25519 (license-token.ts)', () => {
   it('la llave incluida en la aplicación es una llave PÚBLICA Ed25519 (nunca privada)', () => {
     expect(loadPublicKey(LICENSE_PUBLIC_KEY_PEM).asymmetricKeyType).toBe('ed25519')
     expect(LICENSE_PUBLIC_KEY_PEM).not.toContain('PRIVATE')
+  })
+})
+
+describe('Ronda 2: ajuste de reloj firmado y reg.exe absoluto', () => {
+  it('clock_reset: vence a más tardar 72 h después de emitirse y nunca es «permanente»', () => {
+    expect(CLOCK_RESET_MAX_MS).toBe(72 * 60 * 60 * 1000)
+    const issuedAt = '2026-12-01T00:00:00.000Z'
+    const at = (h: number) => new Date(Date.parse(issuedAt) + h * 3_600_000).toISOString()
+    expect(parsePayload(payload({ type: 'clock_reset', issuedAt, expiresAt: at(48) }))).not.toBeNull()
+    expect(parsePayload(payload({ type: 'clock_reset', issuedAt, expiresAt: at(72) }))).not.toBeNull()
+    expect(parsePayload(payload({ type: 'clock_reset', issuedAt, expiresAt: at(72.001) }))).toBeNull()
+    expect(parsePayload(payload({ type: 'clock_reset', issuedAt, expiresAt: null }))).toBeNull()
+    expect(parsePayload(payload({ type: 'clock_reset', issuedAt, expiresAt: at(-1) }))).toBeNull()
+  })
+
+  it('reg.exe se invoca por ruta absoluta de System32, nunca por PATH', () => {
+    expect(regExePath({ SystemRoot: 'C:\\Windows' })).toBe('C:\\Windows\\System32\\reg.exe')
+    expect(regExePath({ SYSTEMROOT: 'D:\\WIN' })).toBe('D:\\WIN\\System32\\reg.exe')
+    expect(regExePath({ windir: 'E:/Windows' })).toBe('E:\\Windows\\System32\\reg.exe')
+    // Valores relativos o sin unidad (manipulables) caen al valor por defecto.
+    for (const bad of ['Windows', '.\\x', '\\\\servidor\\share', '']) expect(regExePath({ SystemRoot: bad })).toBe('C:\\Windows\\System32\\reg.exe')
+    expect(regExePath({})).toBe('C:\\Windows\\System32\\reg.exe')
   })
 })

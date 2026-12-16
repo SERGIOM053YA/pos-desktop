@@ -81,6 +81,13 @@ export const licenseState = sqliteTable(
     trialStartedAt: text('trial_started_at').notNull(),
     trialMachineId: text('trial_machine_id').notNull(),
     lastSeenAt: text('last_seen_at').notNull(),
+    /** Última hora leída tal cual (sin máximo): mide cada retroceso del reloj. */
+    lastObservedAt: text('last_observed_at'),
+    /** Retroceso acumulado del reloj (ms): muchos atrasos pequeños también delatan manipulación. */
+    rollbackMs: integer('rollback_ms').notNull().default(0),
+    /** Tras un ajuste de reloj firmado por el dueño, la actividad con id ≤ a estos se ignora como referencia. */
+    activityFloorAuditId: integer('activity_floor_audit_id').notNull().default(0),
+    activityFloorSaleId: integer('activity_floor_sale_id').notNull().default(0),
     updatedAt: text('updated_at').notNull()
   },
   () => [check('license_state_singleton_check', sql`id = 1`)]

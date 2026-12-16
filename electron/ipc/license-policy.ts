@@ -10,6 +10,14 @@ import { IPC, type IpcChannel } from '@shared/ipc'
  *   operaciones de venta, caja, catálogo, inventario ni usuarios.
  * - write: escrituras operativas; se rechazan con LICENSE_READ_ONLY.
  *
+ * Decisiones deliberadas (no son descuidos):
+ * - cash:close es 'read': cerrar el turno solo cuadra lo ya vendido; impedirlo dejaría el efectivo sin
+ *   corte justo cuando la licencia vence a media jornada. No crea ventas.
+ * - backups:restore y cloud:* son 'read': proteger y recuperar los datos del cliente nunca debe depender
+ *   de la licencia. Restaurar no evade la licencia: el estado vive también en la copia de userData y la
+ *   actividad registrada (ver license.service.ts).
+ * - license:activate es 'always' pero exige settings.manage dentro del servicio.
+ *
  * El tipo `Record<IpcChannel, …>` obliga a clasificar todo canal nuevo al compilar, y un canal que no
  * aparezca aquí se trata como escritura (falla cerrado).
  */

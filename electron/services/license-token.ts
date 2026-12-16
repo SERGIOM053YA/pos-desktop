@@ -15,6 +15,13 @@ import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 export const TOKEN_PREFIX = 'POS1'
 export const ISSUABLE_TYPES = ['owner_permanent', 'monthly', 'annual'] as const
 export type IssuableLicenseType = (typeof ISSUABLE_TYPES)[number]
+/**
+ * Además de las licencias, el dueño puede firmar un «ajuste de reloj» (`clock_reset`) para un equipo cuyo
+ * reloj se adelantó por error: vale como máximo 72 h desde su emisión y no es una licencia.
+ */
+export const TOKEN_TYPES = [...ISSUABLE_TYPES, 'clock_reset'] as const
+export type TokenType = (typeof TOKEN_TYPES)[number]
+export const CLOCK_RESET_MAX_MS = 72 * 60 * 60 * 1000
 
 /** Huella de equipo: 20 caracteres Crockford base32 en 5 grupos de 4 (100 bits de SHA-256). */
 export const MACHINE_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){4}$/
@@ -23,11 +30,11 @@ export interface LicensePayload {
   v: 1
   /** Identificador aleatorio de la licencia (para auditoría y soporte). */
   id: string
-  type: IssuableLicenseType
+  type: TokenType
   machineId: string
   customer: string
   issuedAt: string
-  /** null solo en owner_permanent. */
+  /** null solo en owner_permanent; en clock_reset, fin de su ventana de uso. */
   expiresAt: string | null
 }
 
@@ -62,7 +69,7 @@ export function parsePayload(value: unknown): LicensePayload | null {
   if (Object.keys(p).sort().join(',') !== PAYLOAD_KEYS.join(',')) return null
   if (p.v !== 1) return null
   if (typeof p.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(p.id)) return null
-  if (typeof p.type !== 'string' || !(ISSUABLE_TYPES as readonly string[]).includes(p.type)) return null
+  if (typeof p.type !== 'string' || !(TOKEN_TYPES as readonly string[]).includes(p.type)) return null
   if (typeof p.machineId !== 'string' || !MACHINE_ID_PATTERN.test(p.machineId)) return null
   if (typeof p.customer !== 'string' || p.customer.trim().length === 0 || p.customer.length > 120) return null
   if (!isIsoInstant(p.issuedAt)) return null
@@ -70,11 +77,13 @@ export function parsePayload(value: unknown): LicensePayload | null {
     if (p.expiresAt !== null) return null
   } else if (!isIsoInstant(p.expiresAt) || Date.parse(p.expiresAt) <= Date.parse(p.issuedAt)) {
     return null
+  } else if (p.type === 'clock_reset' && Date.parse(p.expiresAt) - Date.parse(p.issuedAt) > CLOCK_RESET_MAX_MS) {
+    return null
   }
   return {
     v: 1,
     id: p.id,
-    type: p.type as IssuableLicenseType,
+    type: p.type as TokenType,
     machineId: p.machineId,
     customer: p.customer,
     issuedAt: p.issuedAt,

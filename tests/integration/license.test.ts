@@ -9,8 +9,8 @@ import { allHandlers } from '../../electron/ipc'
 import { createInvoker, type IpcDeps, type Logger } from '../../electron/ipc/handler'
 import { CHANNEL_LICENSE_POLICY, licensePolicy } from '../../electron/ipc/license-policy'
 import { FixedClock } from '../../electron/lib/time'
-import { CLOCK_TOLERANCE_MS, GRACE_DAYS, TRIAL_DAYS } from '../../electron/services/license.service'
-import type { IssuableLicenseType } from '../../electron/services/license-token'
+import { CLOCK_TOLERANCE_MS, GRACE_DAYS, LicenseService, ROLLBACK_LIMIT_MS, TRIAL_DAYS, WARNING_DAYS } from '../../electron/services/license.service'
+import type { TokenType } from '../../electron/services/license-token'
 import { newLicenseId, signLicense } from '../../tools/license-signer'
 import { formatMachineId } from '../../electron/services/machine-id'
 import { SessionManager } from '../../electron/session'
@@ -31,7 +31,7 @@ const keys = (() => {
   return { publicPem: publicKey.export({ type: 'spki', format: 'pem' }).toString(), privatePem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() }
 })()
 
-function issue(type: IssuableLicenseType, issuedAt: string, days: number | null, machineId = MACHINE): string {
+function issue(type: TokenType, issuedAt: string, days: number | null, machineId = MACHINE): string {
   return signLicense(
     {
       v: 1,
@@ -363,5 +363,250 @@ describe('reloj alterado (clock_tampered)', () => {
     expect(a.services.license.status().state).toBe('clock_tampered')
     await r.ok(IPC.auth.login, { username: SUPERADMIN.username, password: SUPERADMIN.password })
     expect(await r.call(IPC.sales.complete, sale(product.id))).toMatchObject({ ok: false, code: 'LICENSE_READ_ONLY' })
+  })
+})
+
+/** Ronda 2 del árbitro: tabla literal, todos los canales de escritura, constantes y reloj. */
+describe('política de canales: tabla literal completa (R1-07)', () => {
+  it('ningún canal cambia de clase sin que esta prueba falle', () => {
+    expect({ ...CHANNEL_LICENSE_POLICY }).toEqual({
+      'audit:filters': 'read',
+      'audit:list': 'read',
+      'auth:change-password': 'always',
+      'auth:login': 'always',
+      'auth:logout': 'always',
+      'auth:ping': 'always',
+      'auth:recover': 'always',
+      'auth:session': 'always',
+      'backups:create': 'read',
+      'backups:inspect': 'read',
+      'backups:list': 'read',
+      'backups:pick-file': 'read',
+      'backups:restore': 'read',
+      'backups:status': 'read',
+      'cash:close': 'read',
+      'cash:current': 'read',
+      'cash:list': 'read',
+      'cash:movement': 'write',
+      'cash:open': 'write',
+      'cash:summary': 'read',
+      'catalog:categories': 'read',
+      'catalog:create-category': 'write',
+      'catalog:units': 'read',
+      'catalog:update-category': 'write',
+      'cloud:clear': 'read',
+      'cloud:configure': 'read',
+      'cloud:download': 'read',
+      'cloud:list-remote': 'read',
+      'cloud:status': 'read',
+      'cloud:test': 'read',
+      'cloud:upload': 'read',
+      'inventory:adjust': 'write',
+      'inventory:alerts': 'read',
+      'inventory:batches': 'read',
+      'inventory:lowStock': 'read',
+      'inventory:movements': 'read',
+      'inventory:receipts': 'read',
+      'inventory:receive': 'write',
+      'license:activate': 'always',
+      'license:status': 'always',
+      'payments:pending': 'read',
+      'payments:verify': 'write',
+      'products:add-barcode': 'write',
+      'products:create': 'write',
+      'products:discardImage': 'write',
+      'products:exportExcel': 'read',
+      'products:find-by-code': 'read',
+      'products:generate-barcode': 'write',
+      'products:get': 'read',
+      'products:pickImage': 'write',
+      'products:remove-barcode': 'write',
+      'products:removeImage': 'write',
+      'products:search': 'read',
+      'products:set-active': 'write',
+      'products:set-primary-barcode': 'write',
+      'products:update': 'write',
+      'reports:sales': 'read',
+      'reports:save-csv': 'read',
+      'roles:list': 'read',
+      'roles:permissions': 'read',
+      'roles:set-permissions': 'write',
+      'sales:cancel': 'write',
+      'sales:collect-balance': 'write',
+      'sales:complete': 'write',
+      'sales:discard-held': 'write',
+      'sales:find-by-folio': 'read',
+      'sales:get': 'read',
+      'sales:held': 'read',
+      'sales:hold': 'write',
+      'sales:list': 'read',
+      'sales:refund': 'write',
+      'sales:refunds': 'read',
+      'settings:get': 'read',
+      'settings:update': 'write',
+      'setup:create': 'always',
+      'setup:status': 'always',
+      'tickets:preview': 'read',
+      'tickets:print': 'read',
+      'tickets:printers': 'read',
+      'users:create': 'write',
+      'users:list': 'read',
+      'users:reset-password': 'write',
+      'users:set-active': 'write',
+      'users:unlock': 'write',
+      'users:update': 'write',
+    })
+  })
+
+  it('en solo lectura, TODO canal de escritura responde LICENSE_READ_ONLY sin tocar la base; ningún canal de lectura lo hace', async () => {
+    const a = await boot()
+    const r = await loggedIn(a)
+    await prepareShop(r, a)
+    await liveDays(a, r, TRIAL_DAYS)
+    expect(a.services.license.status().state).toBe('read_only')
+    const tables = ['sales', 'products', 'users', 'cash_registers', 'cash_movements', 'inventory_batches', 'inventory_movements', 'categories', 'app_settings', 'role_permissions', 'product_barcodes']
+    const snapshot = () => tables.map((t) => JSON.stringify(a.handle.sqlite.prepare(`SELECT * FROM ${t}`).all()))
+    const before = snapshot()
+    const channels = Object.keys(CHANNEL_LICENSE_POLICY) as IpcChannel[]
+    const writes = channels.filter((c) => CHANNEL_LICENSE_POLICY[c] === 'write')
+    expect(writes).toHaveLength(30)
+    for (const channel of writes) {
+      expect(await r.call(channel, {}), channel).toMatchObject({ ok: false, code: 'LICENSE_READ_ONLY' })
+    }
+    expect(snapshot()).toEqual(before)
+    a.services.settings.update(a.superadminId, { 'backups.directory': join(dir, 'respaldos') })
+    for (const channel of channels.filter((c) => CHANNEL_LICENSE_POLICY[c] !== 'write' && c !== IPC.auth.logout && c !== IPC.setup.create)) {
+      const result = await r.call(channel, {})
+      expect(result.ok ? 'ok' : (result as { code: string }).code, channel).not.toBe('LICENSE_READ_ONLY')
+    }
+  })
+})
+
+describe('constantes comerciales literales (R1-07)', () => {
+  it('30 días de prueba, 5 de gracia, aviso a 7 días, tolerancia de 1 h y retroceso acumulado de 6 h', () => {
+    expect(TRIAL_DAYS).toBe(30)
+    expect(GRACE_DAYS).toBe(5)
+    expect(WARNING_DAYS).toBe(7)
+    expect(CLOCK_TOLERANCE_MS).toBe(3_600_000)
+    expect(ROLLBACK_LIMIT_MS).toBe(21_600_000)
+  })
+
+  it('bordes exactos de la prueba: activa hasta 1 ms antes de 30 días, aviso desde 7 días y no a 8', async () => {
+    const a = await boot(false)
+    a.services.license.initialize()
+    const start = Date.parse(START)
+    const at = (ms: number) => {
+      a.clock.set(new Date(start + ms).toISOString())
+      return a.services.license.status()
+    }
+    expect(at((TRIAL_DAYS - 8) * DAY)).toMatchObject({ state: 'active', daysLeft: 8, warning: false })
+    expect(at((TRIAL_DAYS - 7) * DAY)).toMatchObject({ state: 'active', daysLeft: 7, warning: true })
+    expect(at(30 * DAY - 1)).toMatchObject({ state: 'active', writable: true, daysLeft: 1 })
+    expect(at(30 * DAY)).toMatchObject({ state: 'read_only', writable: false, daysLeft: 0 })
+  })
+
+  it('bordes exactos de la gracia: 5 días tras vencer, ni uno más', async () => {
+    const a = await boot(false)
+    const r = await loggedIn(a)
+    await r.ok(IPC.license.activate, { token: issue('monthly', START, 30) })
+    const end = Date.parse(START) + 30 * DAY
+    const at = (ms: number) => {
+      a.clock.set(new Date(end + ms).toISOString())
+      return a.services.license.status()
+    }
+    expect(at(-1)).toMatchObject({ state: 'active', daysLeft: 1 })
+    expect(at(0)).toMatchObject({ state: 'grace', writable: true, daysLeft: 5, graceEndsAt: new Date(end + 5 * DAY).toISOString() })
+    expect(at(5 * DAY - 1)).toMatchObject({ state: 'grace', daysLeft: 1 })
+    expect(at(5 * DAY)).toMatchObject({ state: 'read_only', writable: false })
+  })
+
+  it('una copia en userData con un inicio de prueba más antiguo que la base gana (la prueba no se reinicia)', async () => {
+    const older = new Date(Date.parse(START) - 20 * DAY).toISOString()
+    writeFileSync(join(dir, 'license-state.json'), JSON.stringify({ v: 1, machineId: MACHINE, trialStartedAt: older, lastSeenAt: older, rollbackMs: 0, licenseToken: null }))
+    const a = await boot()
+    expect(a.services.license.status()).toMatchObject({ type: 'trial', state: 'active', daysLeft: 10 })
+    expect((a.handle.sqlite.prepare('SELECT trial_started_at AS s FROM license_state').get() as { s: string }).s).toBe(older)
+    // Y una copia con fecha POSTERIOR no extiende nada.
+    writeFileSync(join(dir, 'license-state.json'), JSON.stringify({ v: 1, machineId: MACHINE, trialStartedAt: START, lastSeenAt: START, rollbackMs: 0, licenseToken: null }))
+    const restarted = new LicenseService(a.services.ctx, a.services.access, a.services.audit, { machineId: MACHINE, publicKeyPem: keys.publicPem, mirrorFile: join(dir, 'license-state.json') })
+    expect(restarted.status()).toMatchObject({ daysLeft: 10 })
+  })
+})
+
+describe('reloj: ataques graduales, base ajena y ajuste firmado (R1-01, R1-02)', () => {
+  it('atrasar 59 min cada hora (por debajo de la tolerancia) se acumula y termina en clock_tampered', async () => {
+    const a = await boot()
+    a.services.license.initialize()
+    const states: string[] = []
+    for (let hour = 1; hour <= 7; hour++) {
+      a.clock.advanceMinutes(60)
+      a.services.license.status()
+      a.clock.advanceMinutes(-59)
+      states.push(a.services.license.status().state)
+    }
+    // 6 × 59 min = 354 min ≤ 6 h; el séptimo atraso (413 min) lo supera.
+    expect(states).toEqual(['active', 'active', 'active', 'active', 'active', 'active', 'clock_tampered'])
+    // El retroceso acumulado sobrevive a borrar la fila (queda en la copia de userData)…
+    a.handle.sqlite.prepare('DELETE FROM license_state').run()
+    const restarted = new LicenseService(a.services.ctx, a.services.access, a.services.audit, { machineId: MACHINE, publicKeyPem: keys.publicPem, mirrorFile: join(dir, 'license-state.json') })
+    expect(restarted.status().state).toBe('clock_tampered')
+    // …y avanzar el reloj no lo «paga»: solo un ajuste firmado lo limpia.
+    a.clock.advanceDays(3)
+    expect(restarted.status().state).toBe('clock_tampered')
+  })
+
+  it('correcciones normales de NTP (segundos) nunca se acercan al límite', async () => {
+    const a = await boot(false)
+    a.services.license.initialize()
+    for (let i = 0; i < 500; i++) {
+      a.clock.advanceMinutes(30)
+      a.services.license.status()
+      a.clock.set(new Date(a.clock.now().getTime() - 2000).toISOString())
+      a.services.license.status()
+    }
+    expect(a.services.license.status().state).not.toBe('clock_tampered')
+  })
+
+  it('reloj adelantado por error: queda en clock_tampered y un clock_reset firmado lo recupera (y solo en su ventana)', async () => {
+    const a = await boot()
+    const r = await loggedIn(a)
+    await r.ok(IPC.license.activate, { token: issue('owner_permanent', START, null) })
+    // La pila del BIOS falla y Windows arranca un año adelante: se registran inicios de sesión con esa fecha.
+    a.clock.set('2027-12-09T18:00:00.000Z')
+    await r.ok(IPC.auth.login, { username: SUPERADMIN.username, password: SUPERADMIN.password })
+    // Se corrige la fecha: todo lo registrado está «en el futuro».
+    a.clock.set(new Date(Date.parse(START) + DAY).toISOString())
+    await r.ok(IPC.auth.login, { username: SUPERADMIN.username, password: SUPERADMIN.password })
+    expect(a.services.license.status().state).toBe('clock_tampered')
+    const now = a.clock.now().toISOString()
+
+    // Rechazos: otro equipo, ventana vencida, emitido en el futuro, sin permiso.
+    expect(await r.call(IPC.license.activate, { token: issue('clock_reset', now, 2, OTHER_MACHINE) })).toMatchObject({ ok: false, code: 'LICENSE_INVALID' })
+    const stale = new Date(Date.parse(now) - 3 * DAY).toISOString()
+    expect(await r.call(IPC.license.activate, { token: issue('clock_reset', stale, 2) })).toMatchObject({ ok: false, code: 'LICENSE_INVALID', message: expect.stringContaining('ya no es válido') })
+    expect(await r.call(IPC.license.activate, { token: issue('clock_reset', new Date(Date.parse(now) + 2 * 3_600_000).toISOString(), 2) })).toMatchObject({ ok: false, code: 'LICENSE_INVALID' })
+    const sellerId = await a.createUser('seller', 'vende2', 'Temporal123')
+    expect(() => a.services.license.activate(sellerId, { token: issue('clock_reset', now, 2) })).toThrow(/permiso/)
+    expect(a.services.license.status().state).toBe('clock_tampered')
+
+    // Ajuste válido: vuelve a operar con la licencia que ya tenía; queda auditado y no reemplaza la licencia.
+    const reset = await r.ok<LicenseStatus>(IPC.license.activate, { token: issue('clock_reset', now, 2) })
+    expect(reset).toMatchObject({ type: 'owner_permanent', state: 'active', writable: true })
+    expect(JSON.stringify(a.handle.sqlite.prepare("SELECT action FROM audit_logs WHERE action = 'license.clock_reset'").all())).toContain('license.clock_reset')
+    // Reiniciar la app (con la copia de userData) conserva la recuperación.
+    const restarted = new LicenseService(a.services.ctx, a.services.access, a.services.audit, { machineId: MACHINE, publicKeyPem: keys.publicPem, mirrorFile: join(dir, 'license-state.json') })
+    expect(restarted.status()).toMatchObject({ type: 'owner_permanent', state: 'active' })
+    // La protección sigue viva después del ajuste: atrasar 2 h vuelve a bloquear.
+    a.clock.advanceMinutes(-120)
+    expect(restarted.status().state).toBe('clock_tampered')
+  })
+
+  it('una base copiada de otro equipo no trae prueba: solo lectura hasta activar una licencia para este equipo', async () => {
+    const a = await boot(false)
+    a.services.license.initialize()
+    const foreign = new LicenseService(a.services.ctx, a.services.access, a.services.audit, { machineId: OTHER_MACHINE, publicKeyPem: keys.publicPem, mirrorFile: null })
+    expect(foreign.status()).toMatchObject({ type: 'trial', state: 'read_only', writable: false, machineId: OTHER_MACHINE, message: expect.stringContaining('otro equipo') })
+    expect(() => foreign.assertWritable()).toThrow(expect.objectContaining({ code: 'LICENSE_READ_ONLY' }))
+    expect(foreign.activate(a.superadminId, { token: issue('annual', START, 365, OTHER_MACHINE) })).toMatchObject({ type: 'annual', state: 'active', writable: true })
   })
 })

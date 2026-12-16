@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, win32 } from 'node:path'
 
 /**
  * Bloque 4C: huella del equipo para atar las licencias.
@@ -9,6 +9,10 @@ import { dirname } from 'node:path'
  * reduce a SHA-256 con un prefijo de dominio: el identificador real nunca sale del equipo. Se presenta en
  * 5 grupos de 4 caracteres Crockford base32 (sin I, L, O ni U) para dictarlo o copiarlo sin errores.
  * Si no hay identificador del sistema se usa uno aleatorio guardado en userData.
+ *
+ * Límites conocidos (documentados, no evitables sin hardware dedicado): un administrador del equipo puede
+ * cambiar MachineGuid, y las máquinas virtuales clonadas comparten el mismo valor. La huella ata la
+ * licencia a una instalación de Windows, no a una placa base.
  */
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const DOMAIN = 'pos-desktop/machine-id/v1\u0000'
@@ -34,13 +38,19 @@ export interface MachineIdDeps {
   writeNew(path: string, content: string): void
 }
 
+/** reg.exe por ruta absoluta: no se resuelve por PATH ni por la carpeta actual (evita un «reg.exe» plantado). */
+export function regExePath(env: NodeJS.ProcessEnv = process.env): string {
+  const root = env['SystemRoot'] ?? env['SYSTEMROOT'] ?? env['windir'] ?? 'C:\\Windows'
+  return win32.join(/^[A-Za-z]:[\\/]/.test(root) ? root : 'C:\\Windows', 'System32', 'reg.exe')
+}
+
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export const systemMachineIdDeps: MachineIdDeps = {
   platform: process.platform,
   readWindowsGuid: () => {
     try {
-      const out = execFileSync('reg', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'], {
+      const out = execFileSync(regExePath(), ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 5000

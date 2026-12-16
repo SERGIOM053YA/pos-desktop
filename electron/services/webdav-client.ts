@@ -2,8 +2,8 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns'
 import { createReadStream, createWriteStream, renameSync, rmSync } from 'node:fs'
 import http, { type IncomingMessage, type RequestOptions } from 'node:http'
 import https from 'node:https'
-import { isIP } from 'node:net'
-import { Transform, type TransformCallback } from 'node:stream'
+import { BlockList, isIP } from 'node:net'
+import { Transform, type Readable, type TransformCallback } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 /**
@@ -60,34 +60,56 @@ export function parseWebDavBase(raw: string, allowInsecureHttp = false): URL {
   return url
 }
 
-const v4 = (ip: string) => ip.split('.').map(Number) as [number, number, number, number]
+/** Rangos IPv4 que no son Internet pública (RFC 6890 y relacionados). */
+const PRIVATE_V4: Array<[string, number]> = [
+  ['0.0.0.0', 8], // «esta red»
+  ['10.0.0.0', 8], // RFC 1918
+  ['100.64.0.0', 10], // CGNAT
+  ['127.0.0.0', 8], // loopback
+  ['169.254.0.0', 16], // enlace local
+  ['172.16.0.0', 12], // RFC 1918
+  ['192.0.0.0', 24], // asignaciones IETF
+  ['192.0.2.0', 24], // TEST-NET-1
+  ['192.88.99.0', 24], // relé 6to4
+  ['192.168.0.0', 16], // RFC 1918
+  ['198.18.0.0', 15], // pruebas de rendimiento
+  ['198.51.100.0', 24], // TEST-NET-2
+  ['203.0.113.0', 24], // TEST-NET-3
+  ['224.0.0.0', 4], // multicast
+  ['240.0.0.0', 4] // reservado + difusión 255.255.255.255
+]
 
-/** Direcciones que no son Internet pública (RFC 1918, loopback, enlace local, CGNAT, ULA, etc.). */
+/**
+ * Rangos IPv6 bloqueados. Todo lo que incrusta una IPv4 (mapeadas, compatibles, NAT64, 6to4, Teredo) se
+ * bloquea completo: así no hay forma de llegar a 127.0.0.1 o a la LAN «disfrazada» de IPv6.
+ */
+const PRIVATE_V6: Array<[string, number]> = [
+  ['::', 96], // sin especificar, loopback e IPv4-compatibles (::a.b.c.d)
+  ['::ffff:0:0', 96], // IPv4 mapeadas
+  ['64:ff9b::', 96], // NAT64
+  ['64:ff9b:1::', 48], // NAT64 local
+  ['100::', 64], // descarte
+  ['2001::', 32], // Teredo
+  ['2001:db8::', 32], // documentación
+  ['2002::', 16], // 6to4
+  ['fc00::', 7], // ULA
+  ['fe80::', 10], // enlace local
+  ['fec0::', 10], // sitio local (obsoleto)
+  ['ff00::', 8] // multicast
+]
+
+// Dos listas separadas a propósito: BlockList compara una IPv4 contra reglas IPv6 de ::ffff:0:0/96, así que
+// mezclarlas haría que TODA IPv4 pareciera privada.
+const blockedV4 = new BlockList()
+for (const [net, prefix] of PRIVATE_V4) blockedV4.addSubnet(net, prefix, 'ipv4')
+const blockedV6 = new BlockList()
+for (const [net, prefix] of PRIVATE_V6) blockedV6.addSubnet(net, prefix, 'ipv6')
+
+/** Direcciones que no son Internet pública. Cualquier texto que no sea una IP se trata como privado. */
 export function isPrivateAddress(ip: string): boolean {
   const family = isIP(ip)
-  if (family === 4) {
-    const [a, b] = v4(ip)
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 192 && b === 0) ||
-      (a === 198 && (b === 18 || b === 19)) ||
-      a >= 224
-    )
-  }
-  if (family === 6) {
-    const lower = ip.toLowerCase()
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
-    if (mapped) return isPrivateAddress(mapped[1]!)
-    if (lower === '::' || lower === '::1') return true
-    const first = Number.parseInt(lower.split(':')[0] || '0', 16)
-    return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00
-  }
+  if (family === 4) return blockedV4.check(ip, 'ipv4')
+  if (family === 6) return blockedV6.check(ip, 'ipv6')
   return true
 }
 
@@ -112,7 +134,10 @@ export interface RemoteEntry {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000
-const MAX_TEXT_BYTES = 5 * 1024 * 1024
+/** Tope de una respuesta de texto (PROPFIND). Una carpeta con cientos de respaldos ocupa ~100 KB. */
+export const MAX_TEXT_BYTES = 2 * 1024 * 1024
+/** Máximo de entradas que se aceptan de un PROPFIND. */
+export const MAX_MULTISTATUS_ENTRIES = 5000
 
 type LookupCallback = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void
 
@@ -174,19 +199,35 @@ export class WebDavClient {
       agent: false
     }
     return new Promise((resolve, reject) => {
+      // El cuerpo se abre aquí para poder cerrarlo SIEMPRE antes de terminar: si el servidor responde (401,
+      // 403, 507…) sin leerlo todo, o la conexión falla, el descriptor del archivo no queda abierto (en
+      // Windows un archivo abierto impide borrarlo o moverlo).
+      let source: NodeJS.ReadableStream | undefined
+      try {
+        source = body?.()
+      } catch (error) {
+        reject(mapNetworkError(error))
+        return
+      }
+      let settled = false
+      const settle = (finish: () => void) => {
+        if (settled) return
+        settled = true
+        void closeStream(source).then(finish)
+      }
       const req = transport.request(url, options, (res) => {
         const status = res.statusCode ?? 0
         if (status >= 300 && status < 400) {
           res.resume()
-          reject(new CloudError('redirect', 'El servidor respondió con una redirección; por seguridad no se sigue. Revisa la URL WebDAV.', status))
+          settle(() => reject(new CloudError('redirect', 'El servidor respondió con una redirección; por seguridad no se sigue. Revisa la URL WebDAV.', status)))
           return
         }
-        resolve(res)
+        settle(() => resolve(res))
       })
       req.setTimeout(timeoutMs, () => req.destroy(new CloudError('timeout', `El servidor no respondió en ${Math.round(timeoutMs / 1000)} s`)))
-      req.on('error', (error) => reject(mapNetworkError(error)))
-      if (body) {
-        pipeline(body(), req).catch((error: unknown) => {
+      req.on('error', (error) => settle(() => reject(mapNetworkError(error))))
+      if (source) {
+        pipeline(source, req).catch((error: unknown) => {
           req.destroy(error instanceof Error ? error : new Error(String(error)))
         })
       } else {
@@ -285,6 +326,17 @@ export class WebDavClient {
   }
 }
 
+/** Destruye (si hace falta) un flujo de lectura y espera a que libere su descriptor. */
+function closeStream(stream: NodeJS.ReadableStream | undefined): Promise<void> {
+  if (!stream) return Promise.resolve()
+  const readable = stream as Readable
+  if (readable.closed) return Promise.resolve()
+  return new Promise((resolve) => {
+    readable.once('close', () => resolve())
+    readable.destroy()
+  })
+}
+
 function bufferStream(data: Buffer): NodeJS.ReadableStream {
   return new Transform({
     construct(done) {
@@ -332,36 +384,65 @@ export function mapNetworkError(error: unknown): CloudError {
   return new CloudError('network', `Sin conexión con el servidor de respaldos${code ? ` (${code})` : ''}. Se reintentará en el siguiente respaldo.`)
 }
 
-const tag = (name: string) => `(?:[A-Za-z][\\w.-]*:)?${name}`
+/** Etiqueta XML: «<prefijo:nombre ...>» o «</prefijo:nombre>». Sin cuantificadores anidados (lineal). */
+const TAG_RE = /<(\/?)(?:[A-Za-z_][\w.-]{0,64}:)?([A-Za-z_][\w.-]{0,64})(?:\s[^<>]{0,1024})?\/?>/g
 
-/** Lee una respuesta 207 Multi-Status (prefijos de espacio de nombres variables). */
+/**
+ * Lee una respuesta 207 Multi-Status (prefijos de espacio de nombres variables). Recorre las etiquetas una
+ * sola vez (tiempo lineal, sin retroceso) y acepta como máximo MAX_MULTISTATUS_ENTRIES respuestas.
+ */
 export function parseMultistatus(xml: string): RemoteEntry[] {
+  if (xml.length > MAX_TEXT_BYTES) throw new CloudError('http', 'Respuesta del servidor demasiado grande')
   const entries: RemoteEntry[] = []
-  const responseRe = new RegExp(`<${tag('response')}\\b[^>]*>([\\s\\S]*?)</${tag('response')}>`, 'g')
-  const pick = (block: string, name: string) => new RegExp(`<${tag(name)}\\b[^>]*>([\\s\\S]*?)</${tag(name)}>`).exec(block)?.[1]?.trim() ?? null
-  for (const match of xml.matchAll(responseRe)) {
-    const block = match[1]!
-    const href = pick(block, 'href')
-    if (!href) continue
-    let decoded: string
-    try {
-      decoded = decodeURIComponent(href.replace(/&amp;/g, '&'))
-    } catch {
+  let current: { href: string | null; collection: boolean; length: string | null; modified: string | null } | null = null
+  let capture: { field: 'href' | 'length' | 'modified'; start: number } | null = null
+  TAG_RE.lastIndex = 0
+  for (let m = TAG_RE.exec(xml); m !== null; m = TAG_RE.exec(xml)) {
+    const closing = m[1] === '/'
+    const name = m[2]!.toLowerCase()
+    if (!closing) {
+      if (name === 'response') {
+        current = { href: null, collection: false, length: null, modified: null }
+        capture = null
+      } else if (current) {
+        if (name === 'collection') current.collection = true
+        const field = name === 'href' ? 'href' : name === 'getcontentlength' ? 'length' : name === 'getlastmodified' ? 'modified' : null
+        if (field && !m[0].endsWith('/>')) capture = { field, start: TAG_RE.lastIndex }
+      }
       continue
     }
-    const isCollection = new RegExp(`<${tag('collection')}\\b`).test(block)
-    const name = decoded.replace(/\/+$/, '').split('/').pop() ?? ''
-    const length = pick(block, 'getcontentlength')
-    const modified = pick(block, 'getlastmodified')
-    const parsedLength = length !== null && /^\d+$/.test(length) ? Number(length) : null
-    const modifiedMs = modified ? Date.parse(modified) : Number.NaN
-    entries.push({
-      name,
-      href: decoded,
-      isCollection,
-      sizeBytes: parsedLength,
-      modifiedAt: Number.isNaN(modifiedMs) ? null : new Date(modifiedMs).toISOString()
-    })
+    if (current && capture && (name === 'href' || name === 'getcontentlength' || name === 'getlastmodified')) {
+      const value = xml.slice(capture.start, m.index).trim()
+      if (current[capture.field] === null) current[capture.field] = value
+      capture = null
+    } else if (name === 'response' && current) {
+      const entry = toEntry(current)
+      current = null
+      if (entry) {
+        entries.push(entry)
+        if (entries.length > MAX_MULTISTATUS_ENTRIES) throw new CloudError('http', 'La carpeta remota tiene demasiados archivos')
+      }
+    }
   }
   return entries
+}
+
+function toEntry(raw: { href: string | null; collection: boolean; length: string | null; modified: string | null }): RemoteEntry | null {
+  if (!raw.href) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(raw.href.replace(/&amp;/g, '&'))
+  } catch {
+    return null
+  }
+  const name = decoded.replace(/\/+$/, '').split('/').pop() ?? ''
+  const parsedLength = raw.length !== null && /^\d{1,15}$/.test(raw.length) ? Number(raw.length) : null
+  const modifiedMs = raw.modified ? Date.parse(raw.modified) : Number.NaN
+  return {
+    name,
+    href: decoded,
+    isCollection: raw.collection,
+    sizeBytes: parsedLength,
+    modifiedAt: Number.isNaN(modifiedMs) ? null : new Date(modifiedMs).toISOString()
+  }
 }

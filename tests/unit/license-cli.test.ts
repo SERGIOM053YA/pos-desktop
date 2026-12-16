@@ -2,18 +2,20 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { verifyLicense } from '../../electron/services/license-token'
+import { CLOCK_RESET_MAX_MS, verifyLicense } from '../../electron/services/license-token'
 import { formatMachineId } from '../../electron/services/machine-id'
 import { publicKeyModule, runCli, type CliIo } from '../../tools/license-cli'
+import { checkLicenseKeySource, PLACEHOLDER_KEY_FINGERPRINT } from '../../scripts/check-license-key.mjs'
+import { LICENSE_PUBLIC_KEY_PEM } from '../../electron/services/license-public-key'
 import { makeTempDir, removeTempDir } from '../helpers/temp-dir'
 
 const ROOT = resolve(__dirname, '../..')
 const MACHINE = formatMachineId('win:12345678-1234-4234-8234-123456789abc')
 
-function io(now = '2026-12-16T12:00:00.000Z') {
+function io(now = '2026-12-16T12:00:00.000Z', keyPassphrase?: string) {
   const out: string[] = []
   const err: string[] = []
-  const value: CliIo = { out: (l) => out.push(l), err: (l) => err.push(l), now: () => new Date(now) }
+  const value: CliIo = { out: (l) => out.push(l), err: (l) => err.push(l), now: () => new Date(now), keyPassphrase }
   return { io: value, out, err }
 }
 
@@ -145,5 +147,72 @@ describe('empaquetado: la herramienta y las llaves privadas nunca viajan en el i
     }
     const gitignore = readFileSync(join(ROOT, '.gitignore'), 'utf8')
     expect(gitignore).toMatch(/^\*\.pem$/m)
+  })
+})
+
+describe('Ronda 2: clock_reset, llave privada con frase y guardia del instalador', () => {
+  it('issue --type clock_reset emite un ajuste de 48 h (sin --days ni --expires) que verify acepta', () => {
+    expect(runCli(['keygen', '--out', join(dir, 'k')], io().io)).toBe(0)
+    const i = io()
+    expect(runCli(['issue', '--key', join(dir, 'k', 'private.pem'), '--type', 'clock_reset', '--machine', MACHINE, '--customer', 'Tienda'], i.io), i.err.join()).toBe(0)
+    const verified = verifyLicense(i.out[0]!, readFileSync(join(dir, 'k', 'public.pem'), 'utf8'), MACHINE)
+    expect(verified).toMatchObject({ ok: true, payload: { type: 'clock_reset', issuedAt: '2026-12-16T12:00:00.000Z', expiresAt: '2026-12-18T12:00:00.000Z' } })
+    expect(Date.parse('2026-12-18T12:00:00.000Z') - Date.parse('2026-12-16T12:00:00.000Z')).toBeLessThanOrEqual(CLOCK_RESET_MAX_MS)
+    expect(i.err.join()).toContain('Ajuste de reloj')
+    for (const extra of [['--days', '2'], ['--expires', '2026-12-17']]) {
+      const e = io()
+      expect(runCli(['issue', '--key', join(dir, 'k', 'private.pem'), '--type', 'clock_reset', '--machine', MACHINE, '--customer', 'T', ...extra], e.io)).toBe(2)
+    }
+  })
+
+  it('LICENSE_KEY_PASSPHRASE cifra la llave privada; sin la frase correcta no se emite nada', () => {
+    const phrase = 'frase larga del dueño 2026'
+    const k = io(undefined, phrase)
+    expect(runCli(['keygen', '--out', join(dir, 'cif')], k.io)).toBe(0)
+    const pem = readFileSync(join(dir, 'cif', 'private.pem'), 'utf8')
+    expect(pem).toContain('BEGIN ENCRYPTED PRIVATE KEY')
+    expect(k.out.join('\n')).not.toContain('SIN frase')
+    const args = ['issue', '--key', join(dir, 'cif', 'private.pem'), '--type', 'annual', '--machine', MACHINE, '--customer', 'T']
+    const none = io()
+    expect(runCli(args, none.io)).toBe(1)
+    expect(none.err.join()).toContain('LICENSE_KEY_PASSPHRASE')
+    const wrong = io(undefined, 'otra frase equivocada')
+    expect(runCli(args, wrong.io)).toBe(1)
+    expect(wrong.err.join()).toContain('no abre')
+    const good = io(undefined, phrase)
+    expect(runCli(args, good.io), good.err.join()).toBe(0)
+    expect(verifyLicense(good.out[0]!, readFileSync(join(dir, 'cif', 'public.pem'), 'utf8'), MACHINE)).toMatchObject({ ok: true })
+    // Frase demasiado corta: no se genera nada.
+    expect(runCli(['keygen', '--out', join(dir, 'corta')], io(undefined, 'corta').io)).toBe(2)
+    expect(readdirSync(dir)).not.toContain('corta')
+    // Sin frase, keygen avisa.
+    const plain = io()
+    expect(runCli(['keygen', '--out', join(dir, 'plana')], plain.io)).toBe(0)
+    expect(plain.out.join('\n')).toContain('SIN frase')
+  })
+
+  it('npm run dist se niega a empaquetar la llave pública de ejemplo (salvo bandera explícita)', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+    expect(pkg.scripts['dist']!.startsWith('node scripts/check-license-key.mjs && ')).toBe(true)
+    const source = readFileSync(join(ROOT, 'electron/services/license-public-key.ts'), 'utf8')
+    expect(source).toContain(LICENSE_PUBLIC_KEY_PEM.trim())
+    expect(PLACEHOLDER_KEY_FINGERPRINT).toMatch(/^[0-9a-f]{64}$/)
+    expect(checkLicenseKeySource(source, {})).toMatchObject({ ok: false, message: expect.stringContaining('EJEMPLO') })
+    expect(checkLicenseKeySource(source, { POS_ALLOW_PLACEHOLDER_KEY: '1' })).toMatchObject({ ok: true, message: expect.stringContaining('AVISO') })
+    expect(checkLicenseKeySource(source, { POS_ALLOW_PLACEHOLDER_KEY: 'true' })).toMatchObject({ ok: false })
+    // Una llave propia (generada con keygen --embed) pasa.
+    const k = io()
+    expect(runCli(['keygen', '--out', join(dir, 'propia'), '--embed', join(dir, 'license-public-key.ts')], k.io)).toBe(0)
+    expect(checkLicenseKeySource(readFileSync(join(dir, 'license-public-key.ts'), 'utf8'), {})).toMatchObject({ ok: true })
+    expect(checkLicenseKeySource('sin llave', {})).toMatchObject({ ok: false })
+    expect(checkLicenseKeySource('-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----', {})).toMatchObject({ ok: false })
+    // Como script independiente: código de salida 1 con la llave de ejemplo.
+    let status = 0
+    try {
+      execFileSync(process.execPath, [join(ROOT, 'scripts/check-license-key.mjs')], { stdio: 'pipe', env: { ...process.env, POS_ALLOW_PLACEHOLDER_KEY: '' } })
+    } catch (error) {
+      status = (error as { status: number }).status
+    }
+    expect(status).toBe(1)
   })
 })

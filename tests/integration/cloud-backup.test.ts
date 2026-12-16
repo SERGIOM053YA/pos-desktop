@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
@@ -17,8 +18,9 @@ import { CloudConfigStore, safeStorageSecretStore, type SecretStore } from '../.
 import { runExitBackup } from '../../electron/services/exit-backup'
 import { formatMachineId } from '../../electron/services/machine-id'
 import { isRequestAllowed } from '../../electron/services/network-policy'
-import { CloudError, isPrivateAddress, parseMultistatus, parseWebDavBase, WebDavClient, httpError, mapNetworkError } from '../../electron/services/webdav-client'
+import { CloudError, isPrivateAddress, MAX_MULTISTATUS_ENTRIES, MAX_TEXT_BYTES, parseMultistatus, parseWebDavBase, WebDavClient, httpError, mapNetworkError } from '../../electron/services/webdav-client'
 import { SessionManager } from '../../electron/session'
+import { selfSignedCert } from '../helpers/self-signed-cert'
 import { makeTempDir, removeTempDir } from '../helpers/temp-dir'
 import { createTestApp, SUPERADMIN, type TestApp, unitId } from '../helpers/test-app'
 
@@ -75,22 +77,23 @@ class MockDav {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const chunks: Buffer[] = []
-    for await (const c of req) chunks.push(c as Buffer)
-    const body = Buffer.concat(chunks)
     const method = req.method ?? ''
     const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname)
     this.requests.push({ method, url: path, auth: req.headers.authorization })
     const mode = this.modeFor[method] ?? this.mode
     if (mode === 'hang') return // nunca responde
+    // Como Nextcloud real: los errores se responden SIN leer el cuerpo y se cierra la conexión.
     if (mode === 'redirect') {
-      res.writeHead(302, { Location: this.redirectTo }).end()
+      res.writeHead(302, { Location: this.redirectTo, Connection: 'close' }).end()
       return
     }
     if (mode !== 'ok') {
-      res.writeHead(Number(mode)).end()
+      res.writeHead(Number(mode), { Connection: 'close' }).end()
       return
     }
+    const chunks: Buffer[] = []
+    for await (const c of req) chunks.push(c as Buffer)
+    const body = Buffer.concat(chunks)
     const expected = `Basic ${Buffer.from(`tienda:${APP_PASSWORD}`).toString('base64')}`
     if (req.headers.authorization !== expected) {
       res.writeHead(401).end()
@@ -236,7 +239,9 @@ describe('cifrado AES-256-GCM del respaldo (backup-crypto.ts)', () => {
     expect(encA.length).toBeLessThan(readFileSync(file).length / 5) // comprimido
     expect(encA.includes(SQLITE_MAGIC)).toBe(false)
     // Misma frase y mismo archivo: sal, IV y contenido distintos (nunca se reutiliza IV con la misma llave).
-    expect(encA.subarray(13, 41).equals(encB.subarray(13, 41))).toBe(false)
+    expect(encA.subarray(13, 29).equals(encB.subarray(13, 29))).toBe(false) // sal (16 bytes)
+    expect(encA.subarray(29, 41).equals(encB.subarray(29, 41))).toBe(false) // IV (12 bytes)
+    expect(HEADER_BYTES).toBe(41)
     expect(encA.equals(encB)).toBe(false)
     const out = join(dir, 'out.sqlite')
     await decryptBackupFile(a, out, PASSPHRASE)
@@ -502,10 +507,19 @@ describe('red: lista blanca y SSRF', () => {
   })
 
   it('direcciones privadas, loopback y enlace local se bloquean salvo permiso explícito (también vía DNS)', async () => {
-    for (const ip of ['10.1.2.3', '127.0.0.1', '172.16.0.1', '172.31.255.255', '192.168.1.10', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fc00::1', 'fe80::1', 'ff02::1', '::ffff:10.0.0.1', 'no-ip']) {
+    for (const ip of [
+      '10.1.2.3', '127.0.0.1', '172.16.0.1', '172.31.255.255', '192.168.1.10', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1',
+      '192.0.2.1', '198.51.100.7', '203.0.113.9', '198.18.0.1', '192.88.99.1', '240.0.0.1', '255.255.255.255',
+      '::1', '::', 'fc00::1', 'fe80::1', 'ff02::1', 'fec0::1', '100::1', '2001:db8::1',
+      // IPv4 incrustada en IPv6 (R1-04): mapeada (texto y hex), compatible, NAT64, 6to4 y Teredo.
+      '::ffff:10.0.0.1', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:8.8.8.8', '::7f00:1', '::127.0.0.1', '64:ff9b::7f00:1', '64:ff9b:1::1', '2002:7f00:1::1', '2001:0:4136:e378::1',
+      'no-ip', '', '1.2.3', '::g'
+    ]) {
       expect(isPrivateAddress(ip), ip).toBe(true)
     }
-    for (const ip of ['8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700::1111', '::ffff:8.8.8.8']) expect(isPrivateAddress(ip), ip).toBe(false)
+    for (const ip of ['8.8.8.8', '1.1.1.1', '172.32.0.1', '100.128.0.1', '198.51.101.1', '223.255.255.254', '2606:4700::1111', '2a00:1450:4001::200e']) {
+      expect(isPrivateAddress(ip), ip).toBe(false)
+    }
     expect(() => new WebDavClient({ baseUrl: 'https://192.168.0.10/dav/', username: 'u', password: 'p', allowPrivateNetwork: false })).toThrow(CloudError)
     expect(() => new WebDavClient({ baseUrl: 'https://192.168.0.10/dav/', username: 'u', password: 'p', allowPrivateNetwork: true })).not.toThrow()
     // «localhost» pasa la validación de la URL, pero la resolución DNS (127.0.0.1) se bloquea al conectar.
@@ -565,5 +579,129 @@ describe('red: lista blanca y SSRF', () => {
     writeFileSync(join(dir, 'sinmagia.bin'), store.encrypt('{}'))
     expect(new CloudConfigStore(join(dir, 'sinmagia.bin'), store).load()).toBeNull()
     expect(createHash('sha256').update('x').digest('hex')).toHaveLength(64)
+  })
+})
+
+describe('Ronda 2 (R1-03, R1-05, R1-08, R1-09)', () => {
+  /** Descriptores del proceso que apuntan a `file` (Linux). En Windows basta con que se pueda borrar. */
+  const openHandles = (file: string) => {
+    if (!existsSync('/proc/self/fd')) return 0
+    let n = 0
+    for (const fd of readdirSync('/proc/self/fd')) {
+      try {
+        if (readlinkSync(`/proc/self/fd/${fd}`) === file) n++
+      } catch {
+        // descriptor cerrado mientras se listaba
+      }
+    }
+    return n
+  }
+
+  it('si el servidor rechaza un PUT grande sin leerlo (401/403/507), el archivo queda cerrado al terminar', async () => {
+    const file = join(dir, 'grande.bin')
+    writeFileSync(file, randomBytes(8 * 1024 * 1024))
+    const client = new WebDavClient({ baseUrl, username: 'tienda', password: APP_PASSWORD, allowPrivateNetwork: true, allowInsecureHttp: true, timeoutMs: 5000 })
+    for (const [mode, kind] of [
+      ['401', 'unauthorized'],
+      ['403', 'forbidden'],
+      ['507', 'quota']
+    ] as const) {
+      dav.mode = mode
+      await expect(client.put(client.urlFor(['x.enc']), file, 8 * 1024 * 1024)).rejects.toMatchObject({ kind })
+      expect(openHandles(file), mode).toBe(0)
+    }
+    dav.mode = 'redirect'
+    dav.redirectTo = 'https://otro.ejemplo/'
+    await expect(client.put(client.urlFor(['x.enc']), file, 8 * 1024 * 1024)).rejects.toMatchObject({ kind: 'redirect' })
+    expect(openHandles(file)).toBe(0)
+    // Sin servidor: error de red y también cerrado.
+    await dav.stop()
+    await expect(client.put(client.urlFor(['x.enc']), file, 8 * 1024 * 1024)).rejects.toMatchObject({ kind: 'network' })
+    expect(openHandles(file)).toBe(0)
+    rmSync(file) // en Windows fallaría con EPERM/EBUSY si quedara abierto
+    dav = new MockDav()
+    baseUrl = await dav.start()
+  })
+
+  it('HTTPS con certificado autofirmado: error «tls» y no se envía nada (la verificación TLS nunca se desactiva)', async () => {
+    const { key, cert } = selfSignedCert('localhost')
+    const seen: string[] = []
+    const server = https.createServer({ key, cert }, (req, res) => {
+      seen.push(`${req.method} ${req.url}`)
+      res.writeHead(207).end('<d:multistatus xmlns:d="DAV:"/>')
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    try {
+      const port = (server.address() as AddressInfo).port
+      const client = new WebDavClient({ baseUrl: `https://127.0.0.1:${port}/dav/`, username: 'tienda', password: APP_PASSWORD, allowPrivateNetwork: true, timeoutMs: 3000 })
+      await expect(client.propfind(client.base, 0)).rejects.toMatchObject({ kind: 'tls', message: expect.stringContaining('certificado') })
+      const file = join(dir, 'p.bin')
+      writeFileSync(file, randomBytes(1024))
+      await expect(client.put(client.urlFor(['p.enc']), file, 1024)).rejects.toMatchObject({ kind: 'tls' })
+      expect(openHandles(file)).toBe(0)
+      expect(seen).toEqual([])
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  })
+
+  it('un respaldo local alterado después de crearse no se sube (SHA-256 contra el historial)', async () => {
+    const { ok, call } = await boot()
+    await ok(IPC.cloud.configure, config())
+    const backup = await ok<BackupDto>(IPC.backups.create)
+    const bytes = readFileSync(backup.filePath)
+    bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff
+    writeFileSync(backup.filePath, bytes)
+    dav.requests = []
+    expect(await call(IPC.cloud.upload, { backupId: backup.id })).toMatchObject({ ok: false, code: 'CLOUD_FAILED', message: expect.stringContaining('SHA-256') })
+    expect(dav.requests.filter((r) => r.method === 'PUT')).toEqual([])
+    expect(dav.remoteFiles()).toEqual([])
+    expect((await ok<BackupDto[]>(IPC.backups.list)).find((b) => b.id === backup.id)).toMatchObject({ cloudStatus: 'error' })
+  })
+
+  it('cambiar el servidor o el usuario exige volver a escribir la contraseña de aplicación', async () => {
+    const { ok, call } = await boot()
+    await ok(IPC.cloud.configure, config())
+    const other = new MockDav()
+    extraServers.push(other)
+    const otherUrl = await other.start()
+    for (const change of [{ url: otherUrl }, { username: 'otra' }, { url: baseUrl.replace('127.0.0.1', 'localhost') }]) {
+      expect(await call(IPC.cloud.configure, config({ ...change, password: '' })), JSON.stringify(change)).toMatchObject({
+        ok: false,
+        code: 'VALIDATION',
+        message: expect.stringContaining('vuelve a escribir la contraseña')
+      })
+    }
+    expect(other.requests).toEqual([])
+    // Mismo servidor y usuario (otra carpeta): la contraseña guardada se conserva.
+    expect(await ok<CloudBackupStatus>(IPC.cloud.configure, config({ url: `${baseUrl}sub/`, password: '' }))).toMatchObject({ hasPassword: true })
+    // Con la contraseña escrita, el cambio de servidor sí se acepta.
+    expect(await ok<CloudBackupStatus>(IPC.cloud.configure, config({ url: otherUrl }))).toMatchObject({ configured: true, hasPassword: true })
+  })
+
+  it('PROPFIND: el analizador es lineal ante XML hostil y acota tamaño y número de entradas', () => {
+    const budget = 1500
+    const hostile = [
+      '<d:response>'.repeat(150_000),
+      `<d:response><d:href>${'<'.repeat(1_900_000)}`,
+      `<${'a'.repeat(1_900_000)}`,
+      `<d:response ${'x'.repeat(1_900_000)}`,
+      '<a:b:c:d:e:f '.repeat(150_000)
+    ]
+    for (const xml of hostile) {
+      expect(xml.length).toBeLessThanOrEqual(MAX_TEXT_BYTES)
+      const started = performance.now()
+      parseMultistatus(xml)
+      expect(performance.now() - started, xml.slice(0, 20)).toBeLessThan(budget)
+    }
+    expect(() => parseMultistatus(' '.repeat(MAX_TEXT_BYTES + 1))).toThrow(CloudError)
+    const entry = '<d:response><d:href>/f</d:href></d:response>'
+    expect(parseMultistatus(entry.repeat(MAX_MULTISTATUS_ENTRIES))).toHaveLength(MAX_MULTISTATUS_ENTRIES)
+    expect(() => parseMultistatus(entry.repeat(MAX_MULTISTATUS_ENTRIES + 1))).toThrow('demasiados')
+    // Etiquetas vacías, autocerradas y sin cerrar no rompen el resultado.
+    expect(parseMultistatus('<d:response><d:href/><d:href>/a/b</d:href><d:getcontentlength>9999999999999999</d:getcontentlength></d:response><d:response>')).toEqual([
+      { name: 'b', href: '/a/b', isCollection: false, sizeBytes: null, modifiedAt: null }
+    ])
   })
 })

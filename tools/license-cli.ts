@@ -6,20 +6,25 @@
  *   npm run license -- keygen --out <carpeta> [--embed electron/services/license-public-key.ts]
  *   npm run license -- issue --key <private.pem> --type owner_permanent|monthly|annual --machine <huella>
  *                            --customer "<nombre>" [--days <n>] [--expires <AAAA-MM-DD>]
+ *   npm run license -- issue --key <private.pem> --type clock_reset --machine <huella> --customer "<nombre>"
  *   npm run license -- verify --pub <public.pem> --token <token> [--machine <huella>]
+ *
+ * Si la variable de entorno LICENSE_KEY_PASSPHRASE está definida, keygen cifra la llave privada con ella
+ * (PKCS#8 + AES-256-CBC) e issue la usa para abrirla. Así una copia robada del .pem no basta para emitir.
  */
 import { generateKeyPairSync } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  ISSUABLE_TYPES,
+  CLOCK_RESET_MAX_MS,
+  TOKEN_TYPES,
   loadPublicKey,
   MACHINE_ID_PATTERN,
   normalizeMachineId,
   verifyLicense,
-  type IssuableLicenseType,
-  type LicensePayload
+  type LicensePayload,
+  type TokenType
 } from '../electron/services/license-token.ts'
 import { loadPrivateKey, newLicenseId, signLicense } from './license-signer.ts'
 
@@ -28,10 +33,14 @@ export interface CliIo {
   err(line: string): void
   /** Reloj inyectable para pruebas. */
   now(): Date
+  /** Frase de la llave privada (LICENSE_KEY_PASSPHRASE); vacía o ausente = llave sin cifrar. */
+  keyPassphrase?: string
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const DEFAULT_DAYS: Record<Exclude<IssuableLicenseType, 'owner_permanent'>, number> = { monthly: 30, annual: 365 }
+const DEFAULT_DAYS = { monthly: 30, annual: 365 } as const
+/** Un ajuste de reloj sirve 48 h desde que se emite (el límite duro que acepta la app es CLOCK_RESET_MAX_MS). */
+const CLOCK_RESET_WINDOW_MS = 48 * 60 * 60 * 1000
 
 class UsageError extends Error {}
 
@@ -81,13 +90,20 @@ function keygen(args: Map<string, string>, io: CliIo): void {
   if (existsSync(privatePath) || existsSync(publicPath)) {
     throw new UsageError(`Ya existe un par de llaves en ${dir}; no se sobrescribe (perderías la llave con la que emitiste licencias)`)
   }
+  const passphrase = io.keyPassphrase ?? ''
+  if (passphrase !== '' && passphrase.length < 12) throw new UsageError('LICENSE_KEY_PASSPHRASE debe tener al menos 12 caracteres')
   mkdirSync(dir, { recursive: true })
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
-  const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const privatePem = (
+    passphrase === ''
+      ? privateKey.export({ type: 'pkcs8', format: 'pem' })
+      : privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase })
+  ).toString()
   writeFileSync(privatePath, privatePem, { mode: 0o600, flag: 'wx' })
   writeFileSync(publicPath, publicPem, { flag: 'wx' })
   io.out(`Llave privada: ${privatePath}  (guárdala fuera del repositorio y con respaldo; quien la tenga puede emitir licencias)`)
+  if (passphrase === '') io.out('Aviso: la llave privada quedó SIN frase. Define LICENSE_KEY_PASSPHRASE para cifrarla.')
   io.out(`Llave pública: ${publicPath}`)
   const embed = args.get('--embed')
   if (embed) {
@@ -110,16 +126,17 @@ function endOfDay(date: string): string {
 function issue(args: Map<string, string>, io: CliIo): void {
   only(args, ['--key', '--type', '--machine', '--customer', '--days', '--expires'])
   const type = need(args, '--type')
-  if (!(ISSUABLE_TYPES as readonly string[]).includes(type)) throw new UsageError(`--type debe ser uno de: ${ISSUABLE_TYPES.join(', ')}`)
+  if (!(TOKEN_TYPES as readonly string[]).includes(type)) throw new UsageError(`--type debe ser uno de: ${TOKEN_TYPES.join(', ')}`)
   const machineId = normalizeMachineId(need(args, '--machine'))
   if (!MACHINE_ID_PATTERN.test(machineId)) throw new UsageError('--machine no es una huella válida (formato XXXX-XXXX-XXXX-XXXX-XXXX)')
   const customer = need(args, '--customer').trim()
-  const privateKey = loadPrivateKey(readFileSync(resolve(need(args, '--key')), 'utf8'))
+  const privateKey = loadPrivateKey(readFileSync(resolve(need(args, '--key')), 'utf8'), io.keyPassphrase)
   const now = io.now()
   const issuedAt = new Date(Math.floor(now.getTime() / 1000) * 1000).toISOString()
   let expiresAt: string | null = null
-  if (type === 'owner_permanent') {
-    if (args.has('--days') || args.has('--expires')) throw new UsageError('owner_permanent no lleva --days ni --expires')
+  if (type === 'owner_permanent' || type === 'clock_reset') {
+    if (args.has('--days') || args.has('--expires')) throw new UsageError(`${type} no lleva --days ni --expires`)
+    if (type === 'clock_reset') expiresAt = new Date(Date.parse(issuedAt) + Math.min(CLOCK_RESET_WINDOW_MS, CLOCK_RESET_MAX_MS)).toISOString()
   } else {
     if (args.has('--days') && args.has('--expires')) throw new UsageError('Usa --days o --expires, no ambos')
     if (args.has('--expires')) {
@@ -131,10 +148,11 @@ function issue(args: Map<string, string>, io: CliIo): void {
     }
     if (Date.parse(expiresAt) <= Date.parse(issuedAt)) throw new UsageError('La fecha de vencimiento ya pasó')
   }
-  const payload: LicensePayload = { v: 1, id: newLicenseId(), type: type as IssuableLicenseType, machineId, customer, issuedAt, expiresAt }
+  const payload: LicensePayload = { v: 1, id: newLicenseId(), type: type as TokenType, machineId, customer, issuedAt, expiresAt }
   const token = signLicense(payload, privateKey)
   io.out(token)
-  io.err(`Licencia ${payload.type} para «${customer}» (equipo ${machineId}), vence: ${expiresAt ?? 'nunca'}. Id: ${payload.id}`)
+  const what = type === 'clock_reset' ? 'Ajuste de reloj' : `Licencia ${payload.type}`
+  io.err(`${what} para «${customer}» (equipo ${machineId}), vence: ${expiresAt ?? 'nunca'}. Id: ${payload.id}`)
 }
 
 function verifyCommand(args: Map<string, string>, io: CliIo): number {
@@ -153,7 +171,7 @@ function verifyCommand(args: Map<string, string>, io: CliIo): number {
 
 const USAGE = `Uso:
   keygen --out <carpeta> [--embed <ruta de license-public-key.ts>]
-  issue  --key <private.pem> --type owner_permanent|monthly|annual --machine <huella> --customer "<nombre>" [--days <n>] [--expires <AAAA-MM-DD>]
+  issue  --key <private.pem> --type owner_permanent|monthly|annual|clock_reset --machine <huella> --customer "<nombre>" [--days <n>] [--expires <AAAA-MM-DD>]
   verify --pub <public.pem> --token <token> [--machine <huella>]`
 
 /** Punto de entrada; devuelve el código de salida (0 = correcto). */
@@ -185,6 +203,7 @@ if (isMain) {
   process.exitCode = runCli(process.argv.slice(2), {
     out: (line) => process.stdout.write(`${line}\n`),
     err: (line) => process.stderr.write(`${line}\n`),
-    now: () => new Date()
+    now: () => new Date(),
+    keyPassphrase: process.env['LICENSE_KEY_PASSPHRASE']
   })
 }

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f247f43e-64d5-4dbd-9736-9f8d45907acb",
+  "id": "1d35f252-f0d5-44cb-b930-2ba65a348968",
   "prevId": "32d16b14-0d5a-4005-94e8-43b4a4b79673",
   "tables": {
     "permissions": {
@@ -2559,6 +2559,37 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "last_observed_at": {
+          "name": "last_observed_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "rollback_ms": {
+          "name": "rollback_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "activity_floor_audit_id": {
+          "name": "activity_floor_audit_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "activity_floor_sale_id": {
+          "name": "activity_floor_sale_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         },
         "updated_at": {
           "name": "updated_at",

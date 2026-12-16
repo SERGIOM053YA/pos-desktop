@@ -85,9 +85,17 @@ export class CloudBackupService {
       throw validation(error instanceof Error ? error.message : 'URL no válida', { url: 'URL no válida' })
     }
     const previous = this.env.store.load()
-    const password = data.password ?? previous?.password ?? null
+    // La contraseña guardada solo se reutiliza si el servidor (origen) y el usuario no cambiaron: así nadie
+    // puede redirigir la credencial existente a otro servidor cambiando solo la URL o el usuario.
+    const sameAccount = previous !== null && sameOrigin(previous.url, url) && previous.username === data.username
+    const password = data.password ?? (sameAccount ? previous.password : null)
     const passphrase = data.passphrase ?? previous?.passphrase ?? null
-    if (!password) throw validation('Escribe la contraseña de aplicación', { password: 'Requerida' })
+    if (!password) {
+      throw validation(
+        previous && !sameAccount ? 'Cambiaste el servidor o el usuario: vuelve a escribir la contraseña de aplicación' : 'Escribe la contraseña de aplicación',
+        { password: 'Requerida' }
+      )
+    }
     if (!passphrase) throw validation('Escribe la frase de cifrado de los respaldos', { passphrase: 'Requerida' })
     const config: CloudConfig = {
       url: url.href,
@@ -386,6 +394,14 @@ export class CloudBackupService {
 /** Mensaje sin credenciales: los errores de red nunca incluyen la URL completa ni la cabecera. */
 function sanitize(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function sameOrigin(previousUrl: string, next: URL): boolean {
+  try {
+    return new URL(previousUrl).origin === next.origin
+  } catch {
+    return false
+  }
 }
 
 export function toAppError(error: unknown): AppError {
