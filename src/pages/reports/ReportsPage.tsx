@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { BarChart3, ChevronDown, ChevronRight, Download, FileSpreadsheet, RefreshCw } from 'lucide-react'
 import { centsToNumber, toCsv, type CsvCell } from '@shared/csv'
 import { canSeeInventoryReport, type PermissionKey } from '@shared/permissions'
@@ -60,6 +60,9 @@ function Figure({ label, value, accent = 'neutral', size = 'sm' }: { label: stri
 }
 
 type TabId = ReportView
+
+const tabId = (id: TabId) => `reportes-tab-${id}`
+const panelId = (id: TabId) => `reportes-panel-${id}`
 
 interface TabDef {
   id: TabId
@@ -227,6 +230,27 @@ export function ReportsPage(_props: PageProps) {
     }
   }
 
+  // UX-4B-001: pestañas accesibles por teclado (patrón WAI-ARIA): flechas, Inicio y Fin mueven foco y selección.
+  const tabRefs = useRef(new Map<TabId, HTMLButtonElement>())
+  const selectTab = (id: TabId) => {
+    setTab(id)
+    setNotice(null)
+  }
+  const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const i = tabs.findIndex((d) => d.id === tab)
+    const next =
+      e.key === 'ArrowRight' ? (i + 1) % tabs.length
+      : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? tabs.length - 1
+      : null
+    if (next === null) return
+    e.preventDefault()
+    const id = tabs[next]!.id
+    selectTab(id)
+    tabRefs.current.get(id)?.focus()
+  }
+
   const t = report?.totals
   const salesTab = tab !== 'inventory'
   const hasData = tab === 'inventory' ? inventory !== null : tab === 'salesDetail' ? detail !== null : report !== null
@@ -251,17 +275,21 @@ export function ReportsPage(_props: PageProps) {
           </>
         }
       />
-      <div role="tablist" aria-label="Reportes" className="flex flex-wrap gap-1 rounded-lg border bg-card p-1">
+      <div role="tablist" aria-label="Reportes" className="flex flex-wrap gap-1 rounded-lg border bg-card p-1" onKeyDown={onTabKey}>
         {tabs.map((d) => (
           <button
             key={d.id}
+            ref={(el) => {
+              if (el) tabRefs.current.set(d.id, el)
+              else tabRefs.current.delete(d.id)
+            }}
             type="button"
             role="tab"
+            id={tabId(d.id)}
+            aria-controls={panelId(d.id)}
             aria-selected={tab === d.id}
-            onClick={() => {
-              setTab(d.id)
-              setNotice(null)
-            }}
+            tabIndex={tab === d.id ? 0 : -1}
+            onClick={() => selectTab(d.id)}
             className={cn(
               'h-8 rounded-md px-3 text-sm font-medium transition-colors',
               tab === d.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
@@ -271,6 +299,7 @@ export function ReportsPage(_props: PageProps) {
           </button>
         ))}
       </div>
+      <div role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)} className="space-y-4">
       {salesTab && (
         <Card>
           <form
@@ -434,6 +463,7 @@ export function ReportsPage(_props: PageProps) {
       {tab === 'cashiers' && report && <CashiersTab report={report} global={global} />}
       {tab === 'topProducts' && report && <TopProductsTab report={report} />}
       {tab === 'registers' && report && <RegistersTab registers={report.registers} />}
+      </div>
     </div>
   )
 }

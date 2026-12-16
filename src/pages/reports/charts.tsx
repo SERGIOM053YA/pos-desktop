@@ -1,5 +1,4 @@
-import { money } from '@/lib/utils'
-import { cn } from '@/lib/utils'
+import { cn, money } from '@/lib/utils'
 
 /**
  * Bloque 4B · gráficos propios en HTML/CSS: sin dependencias, sin red y sin estilos ni scripts externos
@@ -61,6 +60,9 @@ export interface TrendPoint {
   value: number
 }
 
+/** A partir de cuántos días la tendencia quita el hueco entre columnas. */
+export const DENSE_DAYS = 60
+
 const shortDay = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 
 /**
@@ -75,15 +77,17 @@ export function TrendChart({ points, label }: { points: TrendPoint[]; label: str
   const posShare = (maxPos / span) * 100
   const ticks = maxNeg > 0 ? [maxPos, 0, -maxNeg] : [maxPos, Math.round(maxPos / 2), 0]
   const labelEvery = Math.max(1, Math.ceil(points.length / 8))
+  // UX-4B-001: con más de 60 días el hueco de 1 px entre columnas se come el ancho útil (366 días en 1024×680).
+  const dense = points.length > DENSE_DAYS
   return (
-    <figure role="img" aria-label={label} className="px-4 py-3" data-chart="trend">
+    <figure role="img" aria-label={label} className="px-4 py-3" data-chart="trend" data-dense={dense || undefined}>
       <div className="flex h-44 gap-2">
         <div className="flex w-16 shrink-0 flex-col justify-between text-right text-[11px] tabular-nums text-muted-foreground" aria-hidden>
           {ticks.map((t, i) => (
             <span key={i}>{compactMoney(t)}</span>
           ))}
         </div>
-        <div className="relative flex min-w-0 flex-1 items-stretch gap-px border-l border-border">
+        <div className={cn('relative flex min-w-0 flex-1 items-stretch border-l border-border', !dense && 'gap-px')} data-trend="bars">
           <span className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-300" style={{ top: `${posShare}%` }} aria-hidden />
           {points.map((p) => {
             const h = (Math.abs(p.value) / span) * 100
@@ -98,7 +102,7 @@ export function TrendChart({ points, label }: { points: TrendPoint[]; label: str
           })}
         </div>
       </div>
-      <div className="ml-18 flex gap-px text-[11px] text-muted-foreground" aria-hidden>
+      <div className={cn('ml-18 flex text-[11px] text-muted-foreground', !dense && 'gap-px')} data-trend="labels" aria-hidden>
         {points.map((p, i) => (
           <span key={p.day} className="min-w-0 flex-1 overflow-visible whitespace-nowrap">
             {i % labelEvery === 0 ? shortDay(p.day) : ''}

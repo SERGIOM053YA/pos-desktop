@@ -159,6 +159,48 @@ describe('ronda 2 · inventario', () => {
     expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('CONFLICT')
   })
 
+  it('BE-4B-001: filas seguras una por una pero totales > MAX_SAFE_INTEGER → CONFLICT (costo, venta y caducado)', async () => {
+    const pza = unitId(app, 'pza')
+    const a = app.services.products.create(adminId, { name: 'Lote A', unitId: pza, salePrice: 100 }).id
+    lot(a, 1_000_000_000, 5_000_000)
+    // Cada fila cabe: 5e15 < 2^53 − 1 ≈ 9.007e15.
+    const solo = app.services.reports.inventory(adminId, {})
+    expect(solo.rows.find((r) => r.productId === a)!.costValue).toBe(5_000_000_000_000_000)
+    expect(solo.kpis.costValue).toBe(5_000_000_000_000_000)
+    const b = app.services.products.create(adminId, { name: 'Lote B', unitId: pza, salePrice: 100 }).id
+    lot(b, 1_000_000_000, 5_000_000)
+    // Σ costo = 1e16: ninguna fila desborda, el total sí.
+    expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('CONFLICT')
+    expect(await codeOf(() => app.services.reports.inventory(adminId, { stockStatus: 'all' }))).toBe('CONFLICT')
+    const err = (() => {
+      try {
+        app.services.reports.inventory(adminId, {})
+      } catch (e) {
+        return e as Error
+      }
+    })()
+    expect(err?.message).toMatch(/excede el rango/)
+    // Filtrar a un solo producto vuelve a caber.
+    app.handle.sqlite.prepare('DELETE FROM inventory_batches WHERE product_id = ?').run(b)
+    expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('OK')
+
+    // Σ valor a precio de venta: costo 1, precio 5e6 por pieza en dos productos.
+    app.handle.sqlite.prepare('DELETE FROM inventory_batches WHERE product_id = ?').run(a)
+    const c = app.services.products.create(adminId, { name: 'Venta C', unitId: pza, salePrice: 5_000_000 }).id
+    const d = app.services.products.create(adminId, { name: 'Venta D', unitId: pza, salePrice: 5_000_000 }).id
+    lot(c, 1_000_000_000, 1)
+    expect(app.services.reports.inventory(adminId, {}).kpis.saleValue).toBe(5_000_000_000_000_000)
+    lot(d, 1_000_000_000, 1)
+    expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('CONFLICT')
+    app.handle.sqlite.prepare('DELETE FROM inventory_batches WHERE product_id IN (?, ?)').run(c, d)
+
+    // Σ costo caducado: los lotes caducados no cuentan en el vendible, pero sí en su tarjeta.
+    lot(a, 1_000_000_000, 5_000_000, '2026-12-01')
+    expect(app.services.reports.inventory(adminId, {}).kpis.expiredCostValue).toBe(5_000_000_000_000_000)
+    lot(b, 1_000_000_000, 5_000_000, '2026-12-01')
+    expect(await codeOf(() => app.services.reports.inventory(adminId, {}))).toBe('CONFLICT')
+  })
+
   it('las tarjetas KPI se calculan sobre las filas filtradas', () => {
     const a = app.services.products.create(adminId, { name: 'Producto A', unitId: unitId(app, 'pza'), salePrice: 100, minStock: 5 }).id
     app.services.products.create(adminId, { name: 'Producto B', unitId: unitId(app, 'pza'), salePrice: 100 })

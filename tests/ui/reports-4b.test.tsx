@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PermissionKey } from '@shared/permissions'
 import type { InventoryReportDto, SalesDetailDto, SalesReportDto } from '@shared/types'
 import { SessionProvider } from '@/app/session'
-import { compactMoney, HBarChart } from '@/pages/reports/charts'
+import { compactMoney, DENSE_DAYS, HBarChart, TrendChart } from '@/pages/reports/charts'
 import { fillDays, ReportsPage, reportTabs, topProductBars } from '@/pages/reports/ReportsPage'
+import { SalesDetailTab, TICKETS_PER_PAGE } from '@/pages/reports/SalesDetailTab'
 import { installFakeApi, SESSION } from './fake-api'
 
 const errors: unknown[][] = []
@@ -346,5 +347,163 @@ describe('Bloque 4B · ReportsPage', () => {
     expect(await screen.findByText(/abierto en otro programa/)).toBeTruthy()
     // reports.own nunca manda otro cajero: userId null, el Main fija al usuario autenticado.
     expect(calls.find((c) => c.path === 'reports.exportExcel')!.input).toMatchObject({ view: 'cashiers', filters: { userId: null } })
+  })
+})
+
+/** Reporte de detalle con `n` tickets de una línea cada uno (folios V-000001…). */
+function detailWith(n: number, seed = 0): SalesDetailDto {
+  const base = DETAIL.tickets[0]!
+  const tickets = Array.from({ length: n }, (_, i) => ({
+    ...base,
+    saleId: seed + i + 1,
+    folio: `V-${String(seed + i + 1).padStart(6, '0')}`,
+    lines: [{ ...base.lines[1]!, saleDetailId: seed + i + 1, productName: `Línea ${seed + i + 1}` }]
+  }))
+  return { ...DETAIL, tickets, totals: { ...DETAIL.totals, ticketCount: n, lineCount: n, total: 123_456_78 } }
+}
+
+const folios = () => screen.queryAllByText(/^V-\d{6}$/).map((el) => el.textContent)
+const pager = () => screen.queryByRole('navigation', { name: 'Paginación de tickets' })
+const btn = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+
+describe('PERF-4B-001 · paginación de «Ventas con detalle»', () => {
+  it(`solo pinta ${TICKETS_PER_PAGE} tickets; Siguiente/Anterior cambian la página; KPIs sobre todo el periodo`, () => {
+    render(<SalesDetailTab report={detailWith(120)} />)
+    expect(folios()).toHaveLength(50)
+    expect(folios()[0]).toBe('V-000001')
+    expect(folios()[49]).toBe('V-000050')
+    expect(screen.queryByText('V-000051')).toBeNull()
+    expect(screen.queryByText('Línea 51')).toBeNull()
+    expect(screen.getByText('Página 1 de 3 · Mostrando 1–50 de 120 tickets')).toBeTruthy()
+    // KPIs con los totales del periodo completo, no de la página.
+    expect(screen.getByText('Tickets vigentes (120)')).toBeTruthy()
+    expect(screen.getByText('$123,456.78')).toBeTruthy()
+    expect(btn('Anterior').disabled).toBe(true)
+    fireEvent.click(btn('Siguiente'))
+    expect(folios()[0]).toBe('V-000051')
+    expect(folios()).toHaveLength(50)
+    expect(screen.queryByText('V-000001')).toBeNull()
+    expect(screen.getByText('Página 2 de 3 · Mostrando 51–100 de 120 tickets')).toBeTruthy()
+    fireEvent.click(btn('Siguiente'))
+    expect(folios()).toHaveLength(20)
+    expect(folios()[19]).toBe('V-000120')
+    expect(screen.getByText('Página 3 de 3 · Mostrando 101–120 de 120 tickets')).toBeTruthy()
+    expect(btn('Siguiente').disabled).toBe(true)
+    fireEvent.click(btn('Anterior'))
+    expect(folios()[0]).toBe('V-000051')
+    expect(btn('Anterior').disabled).toBe(false)
+  })
+
+  it('un reporte nuevo vuelve a la página 1', () => {
+    const { rerender } = render(<SalesDetailTab report={detailWith(120)} />)
+    fireEvent.click(btn('Siguiente'))
+    fireEvent.click(btn('Siguiente'))
+    expect(screen.getByText(/^Página 3 de 3/)).toBeTruthy()
+    // Mismo contenido pero objeto nuevo (otra consulta): página 1.
+    rerender(<SalesDetailTab report={detailWith(120)} />)
+    expect(screen.getByText('Página 1 de 3 · Mostrando 1–50 de 120 tickets')).toBeTruthy()
+    expect(folios()[0]).toBe('V-000001')
+    fireEvent.click(btn('Siguiente'))
+    // Un reporte más corto (filtro distinto) tampoco deja una página fuera de rango.
+    rerender(<SalesDetailTab report={detailWith(7, 500)} />)
+    expect(screen.getByText('Página 1 de 1 · Mostrando 1–7 de 7 tickets')).toBeTruthy()
+    expect(folios()).toEqual(Array.from({ length: 7 }, (_, i) => `V-${String(501 + i).padStart(6, '0')}`))
+  })
+
+  it('bordes: 0, exactamente 50 y 51 tickets', () => {
+    const { rerender } = render(<SalesDetailTab report={detailWith(0)} />)
+    expect(screen.getByText('Sin ventas en el periodo.')).toBeTruthy()
+    expect(pager()).toBeNull()
+    rerender(<SalesDetailTab report={detailWith(50)} />)
+    expect(folios()).toHaveLength(50)
+    expect(screen.getByText('Página 1 de 1 · Mostrando 1–50 de 50 tickets')).toBeTruthy()
+    expect(btn('Anterior').disabled).toBe(true)
+    expect(btn('Siguiente').disabled).toBe(true)
+    rerender(<SalesDetailTab report={detailWith(51)} />)
+    expect(screen.getByText('Página 1 de 2 · Mostrando 1–50 de 51 tickets')).toBeTruthy()
+    fireEvent.click(btn('Siguiente'))
+    expect(folios()).toEqual(['V-000051'])
+    expect(screen.getByText('Página 2 de 2 · Mostrando 51–51 de 51 tickets')).toBeTruthy()
+    expect(btn('Siguiente').disabled).toBe(true)
+  })
+
+  it('en la página: nueva consulta regresa a la página 1 y el Excel sigue pidiendo todos los tickets', async () => {
+    let n = 0
+    const { calls } = installFakeApi({ 'reports.salesDetail': () => detailWith(120, 1000 * n++), 'reports.exportExcel': () => null })
+    renderPage(['reports.global'])
+    openTab('Ventas con detalle')
+    consult()
+    expect(await screen.findByText('Página 1 de 3 · Mostrando 1–50 de 120 tickets')).toBeTruthy()
+    fireEvent.click(btn('Siguiente'))
+    expect(screen.getByText(/^Página 2 de 3/)).toBeTruthy()
+    consult()
+    expect(await screen.findByText('V-001001')).toBeTruthy()
+    expect(screen.getByText(/^Página 1 de 3/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Exportar Excel/ }))
+    await waitFor(() => expect(calls.some((c) => c.path === 'reports.exportExcel')).toBe(true))
+    // El Excel lo arma el Main con los filtros, no con la página visible.
+    expect(calls.find((c) => c.path === 'reports.exportExcel')!.input).toEqual({
+      view: 'salesDetail',
+      filters: { from: expect.any(String), to: expect.any(String), userId: null, status: null }
+    })
+  })
+})
+
+describe('UX-4B-001 · tendencia densa y pestañas con teclado', () => {
+  const days = (n: number) => Array.from({ length: n }, (_, i) => ({ day: `d${i}`, value: (i % 5) * 100 }))
+
+  it(`sin gap-px con más de ${DENSE_DAYS} días; con ${DENSE_DAYS} o menos se conserva`, () => {
+    const { rerender } = render(<TrendChart label="T" points={days(DENSE_DAYS)} />)
+    const parts = () => {
+      const fig = screen.getByRole('img', { name: 'T' })
+      return { fig, bars: fig.querySelector('[data-trend="bars"]')!, labels: fig.querySelector('[data-trend="labels"]')! }
+    }
+    expect(parts().bars.className.split(' ')).toContain('gap-px')
+    expect(parts().labels.className.split(' ')).toContain('gap-px')
+    expect(parts().fig.hasAttribute('data-dense')).toBe(false)
+    for (const n of [DENSE_DAYS + 1, 366]) {
+      rerender(<TrendChart label="T" points={days(n)} />)
+      expect(parts().bars.className.split(' ')).not.toContain('gap-px')
+      expect(parts().labels.className.split(' ')).not.toContain('gap-px')
+      expect(parts().fig.getAttribute('data-dense')).toBe('true')
+    }
+  })
+
+  it('flechas, Home y End mueven foco y selección; pestañas ligadas a su panel', () => {
+    installFakeApi({})
+    renderPage(['reports.global'])
+    const tabs = screen.getAllByRole('tab')
+    const names = tabs.map((t) => t.textContent)
+    expect(names).toEqual(['Resumen general', 'Ventas con detalle', 'Cortes de caja', 'Inventario', 'Vendedores', 'Más vendidos'])
+    const selected = () => screen.getAllByRole('tab').find((t) => t.getAttribute('aria-selected') === 'true')!
+    const check = (name: string) => {
+      const tab = selected()
+      expect(tab.textContent).toBe(name)
+      expect(document.activeElement).toBe(tab)
+      // Tabindex itinerante: solo la pestaña activa entra en el orden de Tab.
+      expect(screen.getAllByRole('tab').filter((t) => t.tabIndex === 0)).toEqual([tab])
+      const panel = screen.getByRole('tabpanel')
+      expect(tab.getAttribute('aria-controls')).toBe(panel.id)
+      expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
+      expect(screen.getByRole('tabpanel', { name })).toBe(panel)
+    }
+    const list = screen.getByRole('tablist')
+    tabs[0]!.focus()
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    check('Ventas con detalle')
+    fireEvent.keyDown(list, { key: 'End' })
+    check('Más vendidos')
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    check('Resumen general')
+    fireEvent.keyDown(list, { key: 'ArrowLeft' })
+    check('Más vendidos')
+    fireEvent.keyDown(list, { key: 'Home' })
+    check('Resumen general')
+    fireEvent.keyDown(list, { key: 'ArrowLeft' })
+    fireEvent.keyDown(list, { key: 'ArrowLeft' })
+    check('Vendedores')
+    // Otras teclas no cambian la pestaña.
+    fireEvent.keyDown(list, { key: 'a' })
+    check('Vendedores')
   })
 })

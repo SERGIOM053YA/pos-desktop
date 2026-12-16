@@ -258,41 +258,42 @@ export class ReportService {
     const data = inventoryReportSchema.parse(input ?? {})
     const today = localDate(this.ctx.clock.now(), this.settings.get('app.timezone'))
     const until = addDays(today, data.expiryDays)
-    let all: InventoryReportRow[]
+    // BE-4B-001: el cálculo por producto y las sumas de las tarjetas van dentro del mismo control de desborde.
+    // Un total que no cabe en un entero seguro (aunque cada producto sí quepa) también es un error controlado.
     try {
-      all = this.repo.inventory(today, until, data.categoryId).map(({ costRaw, expiredCostRaw, ...r }) => {
+      const all: InventoryReportRow[] = this.repo.inventory(today, until, data.categoryId).map(({ costRaw, expiredCostRaw, ...r }) => {
         const costValue = bigDivRoundHalfUp(costRaw, r.factor)
         const saleValue = mulDivRoundHalfUp(r.stock, r.salePrice, r.factor)
         const status: InventoryStockStatus = r.stock <= 0 ? 'out' : r.stock <= r.minStock ? 'low' : 'ok'
         return { ...r, status, costValue, saleValue, margin: saleValue - costValue, expiredCostValue: bigDivRoundHalfUp(expiredCostRaw, r.factor) }
       })
+      const rows = all.filter((r) => (data.stockStatus === 'all' ? true : data.stockStatus === 'out' ? r.status === 'out' : r.status !== 'ok'))
+      const costValue = sumCents(rows.map((r) => r.costValue))
+      const saleValue = sumCents(rows.map((r) => r.saleValue))
+      const expiredCostValue = sumCents(rows.map((r) => r.expiredCostValue))
+      return {
+        today,
+        expiryDays: data.expiryDays,
+        categoryId: data.categoryId,
+        stockStatus: data.stockStatus,
+        rows,
+        kpis: {
+          activeSkus: rows.length,
+          costValue,
+          saleValue,
+          margin: saleValue - costValue,
+          lowStockCount: rows.filter((r) => r.status !== 'ok').length,
+          outOfStockCount: rows.filter((r) => r.status === 'out').length,
+          expiredBatches: rows.reduce((n, r) => n + r.expiredBatches, 0),
+          expiringBatches: rows.reduce((n, r) => n + r.expiringBatches, 0),
+          expiredCostValue
+        }
+      }
     } catch (error) {
-      // Ronda 2: un desborde (Σ fuera de 64 bits o importe fuera de entero seguro) es un error controlado.
       if (error instanceof RangeError || error instanceof MoneyError) {
         throw new AppError('CONFLICT', 'La valorización del inventario excede el rango que se puede calcular con exactitud. Revisa cantidades y costos capturados.')
       }
       throw error
-    }
-    const rows = all.filter((r) => (data.stockStatus === 'all' ? true : data.stockStatus === 'out' ? r.status === 'out' : r.status !== 'ok'))
-    const costValue = sumCents(rows.map((r) => r.costValue))
-    const saleValue = sumCents(rows.map((r) => r.saleValue))
-    return {
-      today,
-      expiryDays: data.expiryDays,
-      categoryId: data.categoryId,
-      stockStatus: data.stockStatus,
-      rows,
-      kpis: {
-        activeSkus: rows.length,
-        costValue,
-        saleValue,
-        margin: saleValue - costValue,
-        lowStockCount: rows.filter((r) => r.status !== 'ok').length,
-        outOfStockCount: rows.filter((r) => r.status === 'out').length,
-        expiredBatches: rows.reduce((n, r) => n + r.expiredBatches, 0),
-        expiringBatches: rows.reduce((n, r) => n + r.expiringBatches, 0),
-        expiredCostValue: sumCents(rows.map((r) => r.expiredCostValue))
-      }
     }
   }
 }

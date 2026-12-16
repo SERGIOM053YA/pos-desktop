@@ -1,5 +1,6 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import type { SaleDetailStatus, SalesDetailDto } from '@shared/types'
+import { Button } from '@/components/ui/button'
 import { Badge, Card, CardHeader, EmptyRow, Kpi, Table, TBody, Td, Th, THead, Tr, type BadgeTone } from '@/components/ui/primitives'
 import { formatDateTime, money, qty } from '@/lib/utils'
 
@@ -19,9 +20,21 @@ const STATUS_TONE: Record<SaleDetailStatus, BadgeTone> = {
 
 const METHOD = { cash: 'Efectivo', transfer: 'Transferencia' } as const
 
+/** PERF-4B-001: tickets por página en «Ventas con detalle». */
+export const TICKETS_PER_PAGE = 50
+
 /** Bloque 4B · ventas con detalle: cada ticket con sus líneas, descuento prorrateado y pagos. */
 export function SalesDetailTab({ report }: { report: SalesDetailDto }) {
   const t = report.totals
+  // Vuelve a la página 1 cada vez que llega un reporte nuevo (se ajusta durante el render, sin efecto).
+  const [paging, setPaging] = useState({ report, page: 1 })
+  if (paging.report !== report) setPaging({ report, page: 1 })
+  const total = report.tickets.length
+  const pages = Math.max(1, Math.ceil(total / TICKETS_PER_PAGE))
+  const page = paging.report === report ? Math.min(paging.page, pages) : 1
+  const first = (page - 1) * TICKETS_PER_PAGE
+  const visible = report.tickets.slice(first, first + TICKETS_PER_PAGE)
+  const go = (p: number) => setPaging({ report, page: Math.max(1, Math.min(pages, p)) })
   return (
     <>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -49,7 +62,7 @@ export function SalesDetailTab({ report }: { report: SalesDetailDto }) {
           </THead>
           <TBody>
             {report.tickets.length === 0 && <EmptyRow colSpan={7}>Sin ventas en el periodo.</EmptyRow>}
-            {report.tickets.map((k) => (
+            {visible.map((k) => (
               <Fragment key={k.saleId}>
                 <Tr className="bg-slate-50/70">
                   <Td className="whitespace-nowrap font-medium">{k.folio ?? `#${k.saleId}`}</Td>
@@ -82,6 +95,21 @@ export function SalesDetailTab({ report }: { report: SalesDetailDto }) {
             ))}
           </TBody>
         </Table>
+        {total > 0 && (
+          <nav aria-label="Paginación de tickets" className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm">
+            <span aria-live="polite" className="text-muted-foreground">
+              Página {page} de {pages} · Mostrando {first + 1}–{first + visible.length} de {total} tickets
+            </span>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => go(page - 1)}>
+                Anterior
+              </Button>
+              <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => go(page + 1)}>
+                Siguiente
+              </Button>
+            </div>
+          </nav>
+        )}
       </Card>
     </>
   )
