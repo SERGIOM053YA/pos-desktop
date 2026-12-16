@@ -80,8 +80,8 @@ export function parseScryptHash(hashed: string): ParsedScrypt | null {
 
 const ARGON2_LEGACY = /^\$argon2id\$v=19\$m=(\d{1,7}),t=(\d{1,3}),p=(\d{1,2})\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+$/
 /** Argon2id heredado: solo se aceptan parámetros razonables (≤ 64 MiB, ≤ 10 iteraciones, ≤ 4 hilos). */
-function isSafeLegacyArgon2(hashed: string): boolean {
-  if (hashed.length > 256) return false
+export function isSafeLegacyArgon2(hashed: string): boolean {
+  if (typeof hashed !== 'string' || hashed.length > 256) return false
   const match = ARGON2_LEGACY.exec(hashed)
   if (!match) return false
   const m = Number(match[1])
@@ -91,7 +91,9 @@ function isSafeLegacyArgon2(hashed: string): boolean {
 }
 
 export function createScryptHasher(params: ScryptParams = PRODUCTION_SCRYPT): PasswordHasher {
-  if (!isPowerOfTwo(params.N) || params.N > MAX_N || params.r > MAX_R || params.p > MAX_P) {
+  // Mismas reglas que al verificar: un hasher nunca produce hashes que luego rechazaría.
+  const sample = ['scrypt', 'v1', params.N, params.r, params.p, 'A'.repeat(22), 'A'.repeat(43)].join('$')
+  if (!parseScryptHash(sample)) {
     throw new Error('Parámetros de scrypt fuera de rango')
   }
   return {

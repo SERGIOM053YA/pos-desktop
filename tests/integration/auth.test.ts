@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ZodError } from 'zod'
 import { argon2id } from 'hash-wasm'
 import { AppError } from '../../electron/services/errors'
@@ -96,6 +96,43 @@ describe('inicio de sesión', () => {
     // Un segundo login ya no regenera el hash.
     await app.services.auth.login({ username: 'dueno', password: SUPERADMIN.password })
     expect(app.services.ctx.repos.users.findById(app.superadminId)!.passwordHash).toBe(migrated)
+  })
+
+  describe('CONF-004: el rehash no pisa un cambio de contraseña simultáneo', () => {
+    const legacyHash = () =>
+      argon2id({ password: SUPERADMIN.password, salt: new Uint8Array(16).fill(5), parallelism: 1, iterations: 2, memorySize: 1024, hashLength: 32, outputType: 'encoded' })
+    const setHash = (h: string) => app.handle.sqlite.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(h, app.superadminId)
+    const storedHash = () => app.services.ctx.repos.users.findById(app.superadminId)!.passwordHash
+
+    it('si el hash cambia mientras se verifica, no se regenera', async () => {
+      app = await createTestApp()
+      setHash(await legacyHash())
+      const hasher = app.services.ctx.hasher
+      const original = hasher.verify.bind(hasher)
+      const spy = vi.spyOn(hasher, 'verify').mockImplementation(async (h, plain) => {
+        const ok = await original(h, plain)
+        setHash('cambiada-en-paralelo')
+        return ok
+      })
+      await app.services.auth.login({ username: 'dueno', password: SUPERADMIN.password })
+      spy.mockRestore()
+      expect(storedHash()).toBe('cambiada-en-paralelo')
+    })
+
+    it('si el hash cambia mientras se calcula el nuevo, no se sobrescribe', async () => {
+      app = await createTestApp()
+      setHash(await legacyHash())
+      const hasher = app.services.ctx.hasher
+      const original = hasher.hash.bind(hasher)
+      const spy = vi.spyOn(hasher, 'hash').mockImplementation(async (plain) => {
+        const h = await original(plain)
+        setHash('cambiada-en-paralelo')
+        return h
+      })
+      await app.services.auth.login({ username: 'dueno', password: SUPERADMIN.password })
+      spy.mockRestore()
+      expect(storedHash()).toBe('cambiada-en-paralelo')
+    })
   })
 
   it('usuario inexistente y contraseña incorrecta dan el mismo error', async () => {

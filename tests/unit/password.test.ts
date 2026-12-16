@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { argon2id } from 'hash-wasm'
 import { describe, expect, it } from 'vitest'
-import { createScryptHasher, parseScryptHash, PRODUCTION_SCRYPT } from '../../electron/services/password'
+import { createScryptHasher, isSafeLegacyArgon2, parseScryptHash, PRODUCTION_SCRYPT } from '../../electron/services/password'
 
 /** CONF-004: hash de contraseñas con scrypt de node:crypto, sin @node-rs/argon2. */
 
@@ -104,9 +104,44 @@ describe('createScryptHasher', () => {
     }
   })
 
-  it('no acepta parámetros de creación inseguros', () => {
+  it('no acepta parámetros de creación inseguros ni que excedan el tope de memoria', () => {
     expect(() => createScryptHasher({ N: 1000, r: 8, p: 1 })).toThrow()
     expect(() => createScryptHasher({ N: 2 ** 20, r: 8, p: 1 })).toThrow()
+    expect(() => createScryptHasher({ N: 1, r: 8, p: 1 })).toThrow()
+    expect(() => createScryptHasher({ N: 65536, r: 16, p: 1 })).toThrow()
+    expect(() => createScryptHasher({ N: 1024, r: 1.5, p: 1 })).toThrow()
+    expect(() => createScryptHasher({ N: 1024, r: 8, p: 0 })).toThrow()
+    expect(() => createScryptHasher(PRODUCTION_SCRYPT)).not.toThrow()
+  })
+
+  it('parseScryptHash exige sal de 16 bytes, clave de 32, base64url canónico y longitud acotada', async () => {
+    const good = await hasher.hash('Secreta123')
+    expect(parseScryptHash(good)).not.toBeNull()
+    const [salt, key] = [good.split('$')[5]!, good.split('$')[6]!]
+    // Sal de 15 y 17 bytes, clave de 31 y 33 bytes (con base64url válido).
+    expect(parseScryptHash(withPart(good, 5, Buffer.alloc(15, 1).toString('base64url')))).toBeNull()
+    expect(parseScryptHash(withPart(good, 5, Buffer.alloc(17, 1).toString('base64url')))).toBeNull()
+    expect(parseScryptHash(withPart(good, 6, Buffer.alloc(31, 1).toString('base64url')))).toBeNull()
+    expect(parseScryptHash(withPart(good, 6, Buffer.alloc(33, 1).toString('base64url')))).toBeNull()
+    // Codificación no canónica: mismos bytes, bits de relleno distintos en el último carácter.
+    const B64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+    // 22 caracteres = 132 bits para 128 de datos: el bit más bajo del último carácter es relleno.
+    const altSalt = salt.slice(0, -1) + B64URL_ALPHABET[B64URL_ALPHABET.indexOf(salt.at(-1)!) ^ 1]
+    expect(Buffer.from(altSalt, 'base64url').equals(Buffer.from(salt, 'base64url'))).toBe(true)
+    expect(parseScryptHash(withPart(good, 5, altSalt))).toBeNull()
+    // Base64 estándar (+ /) o con relleno (=) no se acepta.
+    expect(parseScryptHash(withPart(good, 6, key.replace(/-/g, '+').replace(/_/g, '/') + '='))).toBeNull()
+    // Tope de longitud total: 257 caracteres se rechaza sin interpretarse.
+    expect(parseScryptHash(good + '$' + 'A'.repeat(256 - good.length))).toBeNull()
+  })
+
+  it('compara la clave derivada en tiempo constante (timingSafeEqual) tras comprobar la longitud', () => {
+    const src = readFileSync(join(ROOT, 'electron/services/password.ts'), 'utf8')
+    const verify = src.slice(src.indexOf('async verify('), src.indexOf('needsRehash(hashed)'))
+    expect(verify).toMatch(/derived\.length === parsed\.key\.length && timingSafeEqual\(derived, parsed\.key\)/)
+    expect(verify).not.toMatch(/\.equals\(|\.compare\(|toString\([^)]*\)\s*===/)
+    expect(src).toMatch(/randomBytes\(SALT_LENGTH\)/)
+    expect(src).toMatch(/const SALT_LENGTH = 16/)
   })
 
   it('no bloquea el hilo principal: los hashes corren en paralelo con el event loop', async () => {
@@ -138,6 +173,30 @@ describe('compatibilidad con hashes Argon2id ya instalados', () => {
     expect(await hasher.verify(hashed, 'Secreta123')).toBe(true)
     expect(await hasher.verify(hashed, 'Secreta124')).toBe(false)
     expect(hasher.needsRehash(hashed)).toBe(true)
+  })
+
+  it('solo acepta Argon2id v19 con costo acotado (≤ 64 MiB, ≤ 10 iteraciones, ≤ 4 hilos)', async () => {
+    const hashed = await legacy()
+    expect(isSafeLegacyArgon2(hashed)).toBe(true)
+    // Parámetros de producción de versiones anteriores (19 MiB, t = 2, p = 1).
+    expect(isSafeLegacyArgon2(hashed.replace('m=1024', 'm=19456'))).toBe(true)
+    expect(isSafeLegacyArgon2(hashed.replace('m=1024', 'm=65536'))).toBe(true)
+    for (const h of [
+      hashed.replace('m=1024', 'm=65537'),
+      hashed.replace('m=1024', 'm=4194304'),
+      hashed.replace('m=1024', 'm=4'),
+      hashed.replace('t=2', 't=11'),
+      hashed.replace('t=2', 't=0'),
+      hashed.replace('p=1', 'p=5'),
+      hashed.replace('p=1', 'p=0'),
+      hashed.replace('v=19', 'v=16'),
+      hashed.replace('$argon2id$', '$argon2i$'),
+      hashed.replace('$argon2id$', '$argon2d$'),
+      hashed + 'A'.repeat(300),
+      null as unknown as string
+    ]) {
+      expect(isSafeLegacyArgon2(h), String(h)).toBe(false)
+    }
   })
 
   it('rechaza Argon2 manipulado o con costo excesivo sin lanzar', async () => {
