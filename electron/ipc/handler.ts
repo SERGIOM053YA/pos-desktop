@@ -4,6 +4,7 @@ import type { TicketPrinter } from '../printing/ticket-printer'
 import type { Services } from '../services'
 import { AppError, sqliteConstraint } from '../services/errors'
 import type { SessionManager } from '../session'
+import { licensePolicy } from './license-policy'
 
 /**
  * - public: no requiere sesión (asistente inicial, inicio de sesión, recuperación).
@@ -103,6 +104,8 @@ export function createInvoker(deps: IpcDeps) {
           }
           session.touch()
         }
+        // Bloque 4C: modo solo lectura aplicado en Main, antes de cualquier servicio (license-policy.ts).
+        if (licensePolicy(def.channel) === 'write') services.license.assertWritable()
         const data = await def.run({ userId }, input)
         return ok(data === undefined ? null : data)
       } catch (error) {

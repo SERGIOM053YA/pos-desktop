@@ -4,6 +4,7 @@ import { RESTORE_CONFIRMATION, type BackupSourceInput } from '@shared/schemas'
 import type { BackupDto, BackupInspection, BackupTrigger } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
 import { useSession } from '@/app/session'
+import { CloudBackupPanel } from './CloudBackupPanel'
 import { Button } from '@/components/ui/button'
 import { Dialog } from '@/components/ui/dialog'
 import { Alert, Badge, Card, CardHeader, EmptyRow, Field, Input, PageHeader, Table, TBody, Td, Th, THead, Tr } from '@/components/ui/primitives'
@@ -14,7 +15,16 @@ import { formatDateTime } from '@/lib/utils'
 const TRIGGER: Record<BackupTrigger, string> = {
   manual: 'Manual',
   on_exit: 'Al cerrar',
-  pre_restore: 'Antes de restaurar'
+  pre_restore: 'Antes de restaurar',
+  cash_close: 'Al cerrar caja'
+}
+
+/** Bloque 4C: dónde está cada respaldo (indicador del historial). */
+export function cloudBadge(b: BackupDto): { tone: 'muted' | 'success' | 'danger' | 'info'; label: string; title?: string } {
+  if (b.cloudStatus === 'uploaded') return { tone: 'success', label: 'En la nube', title: b.cloudUploadedAt ? `Subido ${formatDateTime(b.cloudUploadedAt)}` : undefined }
+  if (b.cloudStatus === 'error') return { tone: 'danger', label: 'Error', title: b.cloudError ?? undefined }
+  if (b.cloudStatus === 'pending') return { tone: 'info', label: 'Subiendo…' }
+  return { tone: 'muted', label: 'Local' }
 }
 
 export function formatBytes(bytes: number): string {
@@ -116,12 +126,21 @@ export function BackupsPage(_props: PageProps) {
           </div>
         </Card>
       )}
+      {(can('backups.create') || canRestore) && (
+        <CloudBackupPanel
+          canConfigure={canRestore}
+          canUpload={can('backups.create')}
+          onUploaded={() => void reload()}
+          onDownloaded={(filePath) => void inspect({ filePath }, true)}
+        />
+      )}
       <Card>
         <Table>
           <THead>
             <Tr>
               <Th>Fecha</Th>
               <Th>Tipo</Th>
+              <Th>Ubicación</Th>
               <Th>Archivo</Th>
               <Th className="text-right">Tamaño</Th>
               <Th>Hizo</Th>
@@ -130,7 +149,7 @@ export function BackupsPage(_props: PageProps) {
           </THead>
           <TBody>
             {list.data?.length === 0 && (
-              <EmptyRow colSpan={6} icon={DatabaseBackup}>
+              <EmptyRow colSpan={7} icon={DatabaseBackup}>
                 Aún no hay respaldos. Usa «Respaldar ahora» para crear el primero.
               </EmptyRow>
             )}
@@ -139,6 +158,16 @@ export function BackupsPage(_props: PageProps) {
                 <Td>{formatDateTime(b.createdAt)}</Td>
                 <Td>
                   <Badge tone={b.trigger === 'pre_restore' ? 'warning' : 'muted'}>{TRIGGER[b.trigger]}</Badge>
+                </Td>
+                <Td>
+                  {(() => {
+                    const c = cloudBadge(b)
+                    return (
+                      <Badge tone={c.tone} title={c.title} data-testid="cloud-badge">
+                        {c.label}
+                      </Badge>
+                    )
+                  })()}
                 </Td>
                 <Td className="text-xs">
                   {b.fileName}

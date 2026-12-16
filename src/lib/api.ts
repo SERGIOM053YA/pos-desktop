@@ -19,6 +19,14 @@ export function onSessionLost(listener: SessionListener): () => void {
   return () => listeners.delete(listener)
 }
 
+const licenseListeners = new Set<() => void>()
+
+/** Bloque 4C: Main rechazó una escritura por licencia (LICENSE_READ_ONLY); el Shell refresca su aviso. */
+export function onLicenseReadOnly(listener: () => void): () => void {
+  licenseListeners.add(listener)
+  return () => licenseListeners.delete(listener)
+}
+
 /** Desenvuelve `{ ok, data }`; si falla lanza ApiError con código y mensaje de negocio. */
 export async function call<T>(request: Promise<Result<T>>): Promise<T> {
   const result = await request
@@ -26,6 +34,7 @@ export async function call<T>(request: Promise<Result<T>>): Promise<T> {
   if (result.code === 'SESSION_EXPIRED' || result.code === 'UNAUTHENTICATED' || result.code === 'PASSWORD_CHANGE_REQUIRED') {
     for (const l of listeners) l(result.code, result.message)
   }
+  if (result.code === 'LICENSE_READ_ONLY') for (const l of licenseListeners) l()
   throw new ApiError(result.code, result.message, result.fields)
 }
 
