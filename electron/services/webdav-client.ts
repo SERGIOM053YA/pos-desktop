@@ -191,9 +191,10 @@ export class WebDavClient {
     if (url.origin !== this.base.origin) return Promise.reject(new CloudError('redirect', 'Destino fuera del servidor configurado'))
     const transport = url.protocol === 'https:' ? https : http
     const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const expectContinue = method === 'PUT' && body !== undefined
     const options: RequestOptions = {
       method,
-      headers: { 'User-Agent': 'POS-Desktop', Authorization: this.auth, ...headers },
+      headers: { 'User-Agent': 'POS-Desktop', Authorization: this.auth, ...(expectContinue ? { Expect: '100-continue' } : {}), ...headers },
       lookup: this.lookup as unknown as RequestOptions['lookup'],
       signal: this.options.signal,
       agent: false
@@ -227,9 +228,28 @@ export class WebDavClient {
       req.setTimeout(timeoutMs, () => req.destroy(new CloudError('timeout', `El servidor no respondió en ${Math.round(timeoutMs / 1000)} s`)))
       req.on('error', (error) => settle(() => reject(mapNetworkError(error))))
       if (source) {
-        pipeline(source, req).catch((error: unknown) => {
-          req.destroy(error instanceof Error ? error : new Error(String(error)))
-        })
+        const body = source
+        let started = false
+        const send = () => {
+          if (started || settled) return
+          started = true
+          pipeline(body, req).catch((error: unknown) => {
+            req.destroy(error instanceof Error ? error : new Error(String(error)))
+          })
+        }
+        if (expectContinue) {
+          // «Expect: 100-continue»: el cuerpo solo sale cuando el servidor lo acepta. Si rechaza (401, 403, 507)
+          // responde antes de recibir nada, y el error llega tal cual. Sin esto, en Windows el servidor cierra
+          // la conexión a media subida y el reset de TCP borra la respuesta: el usuario vería «sin conexión»
+          // en lugar de «sin permiso» o «cuota llena». Servidores que ignoran Expect: se envía tras 1 s.
+          req.once('continue', send)
+          const fallback = setTimeout(send, CONTINUE_FALLBACK_MS)
+          fallback.unref()
+          req.once('close', () => clearTimeout(fallback))
+          req.flushHeaders()
+        } else {
+          send()
+        }
       } else {
         req.end()
       }
@@ -327,6 +347,8 @@ export class WebDavClient {
 }
 
 const CLOSE_GUARD_MS = 5000
+/** Espera máxima de «100 Continue» antes de enviar el cuerpo de todos modos (como curl). */
+const CONTINUE_FALLBACK_MS = 1000
 
 /** Destruye (si hace falta) un flujo de lectura y espera a que libere su descriptor. */
 function closeStream(stream: NodeJS.ReadableStream | undefined): Promise<void> {
