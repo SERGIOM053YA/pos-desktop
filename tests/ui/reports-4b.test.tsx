@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PermissionKey } from '@shared/permissions'
 import type { InventoryReportDto, SalesDetailDto, SalesReportDto } from '@shared/types'
-import { SessionProvider } from '@/app/session'
+import { SessionProvider, useSession } from '@/app/session'
 import { compactMoney, DENSE_DAYS, HBarChart, TrendChart } from '@/pages/reports/charts'
 import { fillDays, ReportsPage, reportTabs, topProductBars } from '@/pages/reports/ReportsPage'
 import { SalesDetailTab, TICKETS_PER_PAGE } from '@/pages/reports/SalesDetailTab'
@@ -389,9 +389,14 @@ describe('PERF-4B-001 · paginación de «Ventas con detalle»', () => {
     expect(folios()[19]).toBe('V-000120')
     expect(screen.getByText('Página 3 de 3 · Mostrando 101–120 de 120 tickets')).toBeTruthy()
     expect(btn('Siguiente').disabled).toBe(true)
+    // El botón pulsado quedó deshabilitado: el foco no se pierde, pasa a «Anterior».
+    expect(document.activeElement).toBe(btn('Anterior'))
     fireEvent.click(btn('Anterior'))
     expect(folios()[0]).toBe('V-000051')
     expect(btn('Anterior').disabled).toBe(false)
+    fireEvent.click(btn('Anterior'))
+    expect(btn('Anterior').disabled).toBe(true)
+    expect(document.activeElement).toBe(btn('Siguiente'))
   })
 
   it('un reporte nuevo vuelve a la página 1', () => {
@@ -484,6 +489,9 @@ describe('UX-4B-001 · tendencia densa y pestañas con teclado', () => {
       expect(screen.getAllByRole('tab').filter((t) => t.tabIndex === 0)).toEqual([tab])
       const panel = screen.getByRole('tabpanel')
       expect(tab.getAttribute('aria-controls')).toBe(panel.id)
+      // Solo la pestaña activa apunta a un panel (las demás no dejan referencias colgantes).
+      expect(screen.getAllByRole('tab').filter((t) => t.hasAttribute('aria-controls'))).toEqual([tab])
+      expect(panel.tabIndex).toBe(0)
       expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
       expect(screen.getByRole('tabpanel', { name })).toBe(panel)
     }
@@ -502,8 +510,39 @@ describe('UX-4B-001 · tendencia densa y pestañas con teclado', () => {
     fireEvent.keyDown(list, { key: 'ArrowLeft' })
     fireEvent.keyDown(list, { key: 'ArrowLeft' })
     check('Vendedores')
-    // Otras teclas no cambian la pestaña.
+    // Otras teclas, o flechas con modificadores (atajos del sistema), no cambian la pestaña.
     fireEvent.keyDown(list, { key: 'a' })
+    fireEvent.keyDown(list, { key: 'ArrowRight', altKey: true })
+    fireEvent.keyDown(list, { key: 'ArrowLeft', ctrlKey: true })
+    fireEvent.keyDown(list, { key: 'Home', metaKey: true })
     check('Vendedores')
+  })
+})
+
+describe('UX-4B-001 · pestaña activa que deja de estar permitida', () => {
+  it('cae a la primera pestaña: sigue habiendo una pestaña enfocable y el panel ligado', () => {
+    installFakeApi({})
+    let demote: () => void = () => {}
+    function Demoter() {
+      const { session, setSession } = useSession()
+      demote = () => setSession({ ...session!, permissions: ['reports.own'] })
+      return null
+    }
+    render(
+      <SessionProvider initial={{ ...SESSION, permissions: ['reports.global'] }}>
+        <Demoter />
+        <ReportsPage navigate={() => {}} />
+      </SessionProvider>
+    )
+    openTab('Cortes de caja')
+    act(() => demote())
+    expect(screen.queryByRole('tab', { name: 'Cortes de caja' })).toBeNull()
+    const active = screen.getAllByRole('tab').filter((t) => t.tabIndex === 0)
+    expect(active.map((t) => t.textContent)).toEqual(['Resumen general'])
+    expect(active[0]!.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(active[0]!.id)
+    active[0]!.focus()
+    fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowLeft' })
+    expect(document.activeElement!.textContent).toBe('Más vendidos')
   })
 })

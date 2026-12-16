@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import type { SaleDetailStatus, SalesDetailDto } from '@shared/types'
 import { Button } from '@/components/ui/button'
 import { Badge, Card, CardHeader, EmptyRow, Kpi, Table, TBody, Td, Th, THead, Tr, type BadgeTone } from '@/components/ui/primitives'
@@ -26,15 +26,22 @@ export const TICKETS_PER_PAGE = 50
 /** Bloque 4B · ventas con detalle: cada ticket con sus líneas, descuento prorrateado y pagos. */
 export function SalesDetailTab({ report }: { report: SalesDetailDto }) {
   const t = report.totals
-  // Vuelve a la página 1 cada vez que llega un reporte nuevo (se ajusta durante el render, sin efecto).
+  // La página va ligada al reporte que la eligió: con un reporte nuevo (otra consulta o filtro) se vuelve a la 1
+  // sin efecto ni render extra; el estado viejo simplemente deja de aplicar.
   const [paging, setPaging] = useState({ report, page: 1 })
-  if (paging.report !== report) setPaging({ report, page: 1 })
   const total = report.tickets.length
   const pages = Math.max(1, Math.ceil(total / TICKETS_PER_PAGE))
   const page = paging.report === report ? Math.min(paging.page, pages) : 1
   const first = (page - 1) * TICKETS_PER_PAGE
   const visible = report.tickets.slice(first, first + TICKETS_PER_PAGE)
-  const go = (p: number) => setPaging({ report, page: Math.max(1, Math.min(pages, p)) })
+  const navRef = useRef<HTMLElement>(null)
+  const go = (p: number) => {
+    const target = Math.max(1, Math.min(pages, p))
+    setPaging({ report, page: target })
+    // Al llegar a un extremo el botón pulsado se deshabilita: el foco pasa al otro para no perderse en <body>.
+    const edge = target === 1 ? 'next' : target === pages ? 'prev' : null
+    if (edge) navRef.current?.querySelector<HTMLButtonElement>(`[data-page="${edge}"]`)?.focus()
+  }
   return (
     <>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -96,15 +103,15 @@ export function SalesDetailTab({ report }: { report: SalesDetailDto }) {
           </TBody>
         </Table>
         {total > 0 && (
-          <nav aria-label="Paginación de tickets" className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm">
+          <nav ref={navRef} aria-label="Paginación de tickets" className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm">
             <span aria-live="polite" className="text-muted-foreground">
               Página {page} de {pages} · Mostrando {first + 1}–{first + visible.length} de {total} tickets
             </span>
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => go(page - 1)}>
+              <Button data-page="prev" size="sm" variant="outline" disabled={page <= 1} onClick={() => go(page - 1)}>
                 Anterior
               </Button>
-              <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => go(page + 1)}>
+              <Button data-page="next" size="sm" variant="outline" disabled={page >= pages} onClick={() => go(page + 1)}>
                 Siguiente
               </Button>
             </div>

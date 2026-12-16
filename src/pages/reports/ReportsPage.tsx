@@ -124,7 +124,9 @@ export function ReportsPage(_props: PageProps) {
   const global = can('reports.global')
   const tabs = reportTabs(can)
   const today = localDate(new Date())
-  const [tab, setTab] = useState<TabId>('summary')
+  const [selectedTab, setTab] = useState<TabId>('summary')
+  // Si la pestaña elegida deja de estar permitida, se cae a la primera (siempre hay una pestaña activa y enfocable).
+  const tab = tabs.some((d) => d.id === selectedTab) ? selectedTab : tabs[0]!.id
   const [from, setFrom] = useState(monthStart(today))
   const [to, setTo] = useState(today)
   const [userId, setUserId] = useState<number | null>(null)
@@ -237,6 +239,7 @@ export function ReportsPage(_props: PageProps) {
     setNotice(null)
   }
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     const i = tabs.findIndex((d) => d.id === tab)
     const next =
       e.key === 'ArrowRight' ? (i + 1) % tabs.length
@@ -286,7 +289,7 @@ export function ReportsPage(_props: PageProps) {
             type="button"
             role="tab"
             id={tabId(d.id)}
-            aria-controls={panelId(d.id)}
+            aria-controls={tab === d.id ? panelId(d.id) : undefined}
             aria-selected={tab === d.id}
             tabIndex={tab === d.id ? 0 : -1}
             onClick={() => selectTab(d.id)}
@@ -299,7 +302,7 @@ export function ReportsPage(_props: PageProps) {
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)} className="space-y-4">
+      <div role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)} tabIndex={0} className="space-y-4 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {salesTab && (
         <Card>
           <form
