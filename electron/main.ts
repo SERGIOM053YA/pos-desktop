@@ -30,7 +30,7 @@ import { LICENSE_PUBLIC_KEY_PEM } from './services/license-public-key'
 import { resolveMachineId } from './services/machine-id'
 import { createMediaHandler, MEDIA_SCHEME_PRIVILEGES } from './services/media-protocol'
 import { isRequestAllowed } from './services/network-policy'
-import { createArgon2Hasher } from './services/password'
+import { createScryptHasher } from './services/password'
 import { ProductImageStore } from './services/product-image.service'
 import { SessionManager } from './session'
 
@@ -96,7 +96,7 @@ function start(): void {
       const services = createServices(
         handle,
         systemClock,
-        createArgon2Hasher(),
+        createScryptHasher(),
         { dbFile, defaultDirectory: join(app.getPath('documents'), 'POS Desktop', 'Respaldos') },
         { productImagesDir },
         {
@@ -144,10 +144,10 @@ function start(): void {
           const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
           return picked.canceled ? null : (picked.filePaths[0] ?? null)
         },
-        saveExcelFile: async (suggestedName, content) => {
+        saveExcelFile: async (suggestedName, content, extra) => {
           const options: SaveDialogOptions = {
-            title: 'Exportar catálogo a Excel',
-            defaultPath: join(app.getPath('documents'), safeFileName(suggestedName, '.xlsx', 'catalogo-productos')),
+            title: extra?.title ?? 'Exportar catálogo a Excel',
+            defaultPath: join(app.getPath('documents'), safeFileName(suggestedName, '.xlsx', extra?.fallbackName ?? 'catalogo-productos')),
             filters: [{ name: 'Libro de Excel', extensions: ['xlsx'] }]
           }
           const picked = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)

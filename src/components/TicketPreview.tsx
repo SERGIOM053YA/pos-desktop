@@ -37,8 +37,12 @@ export function TicketPreview({ html }: { html: string }) {
     const height = ticket?.offsetHeight ?? doc?.documentElement.scrollHeight
     if (height && height > 0) setSize({ width: ticket?.offsetWidth || null, height })
   }, [])
+  // UX-4A-001: en Carta el ticket mide 190 mm y tiene 4 columnas; en ventanas angostas (1024×680) el
+  // contenedor se desplaza en horizontal en lugar de comprimir el iframe y recortar «Importe».
+  // `mx-auto` (y no `justify-center`) para que, si el ticket no cabe, su borde izquierdo siga visible.
+  const letter = paper === 'letter'
   return (
-    <div className="flex justify-center rounded-lg border bg-slate-100 p-4">
+    <div className="overflow-x-auto rounded-lg border bg-slate-100 p-4" data-testid="ticket-preview-scroll">
       <iframe
         ref={frame}
         title="Vista previa del ticket"
@@ -46,8 +50,12 @@ export function TicketPreview({ html }: { html: string }) {
         sandbox="allow-same-origin"
         onLoad={measure}
         data-paper={paper}
-        style={{ height: size.height, width: size.width ?? TICKET_CONTENT_WIDTH[paper] }}
-        className="max-w-full border-0 bg-white shadow-raised"
+        style={{
+          height: size.height,
+          width: size.width ?? TICKET_CONTENT_WIDTH[paper],
+          minWidth: letter ? TICKET_CONTENT_WIDTH.letter : undefined
+        }}
+        className={`mx-auto block border-0 bg-white shadow-raised ${letter ? '' : 'max-w-full'}`.trim()}
       />
     </div>
   )

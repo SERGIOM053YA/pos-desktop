@@ -143,8 +143,15 @@ export class AuthService {
       throw new AppError('INVALID_CREDENTIALS', 'Usuario o contraseña incorrectos')
     }
     if (!fresh.isActive) throw new AppError('USER_INACTIVE', 'El usuario está desactivado. Consulta a un administrador.')
+    // CONF-004: un hash heredado (Argon2id) se sustituye por scrypt en cuanto la contraseña se confirma.
+    // Solo si el hash no cambió desde que se verificó (p. ej. un cambio de contraseña simultáneo).
+    const verifiedHash = user.passwordHash
+    const rehashed =
+      fresh.passwordHash === verifiedHash && this.ctx.hasher.needsRehash(verifiedHash) ? await this.ctx.hasher.hash(password) : null
     this.ctx.handle.transaction(() => {
+      const stillSame = rehashed !== null && this.ctx.repos.users.findById(user.id)?.passwordHash === verifiedHash
       this.ctx.repos.users.update(user.id, {
+        ...(stillSame ? { passwordHash: rehashed } : {}),
         failedAttempts: 0,
         lockedUntil: null,
         lastLoginAt: now.toISOString(),

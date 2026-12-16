@@ -23,6 +23,7 @@ import { ProductExportService } from './product-export.service'
 import { ProductImageStore } from './product-image.service'
 import { ProductService } from './product.service'
 import { RefundService } from './refund.service'
+import { ReportExportService } from './report-export.service'
 import { ReportService } from './report.service'
 import { SalesService } from './sales.service'
 import { SettingsService } from './settings.service'
@@ -48,6 +49,7 @@ export interface Services {
   tickets: TicketService
   backups: BackupService
   reports: ReportService
+  reportExport: ReportExportService
   auditView: AuditViewService
   /** Bloque 4C */
   license: LicenseService
@@ -110,6 +112,7 @@ export function createServices(
   const payments = new PaymentService(ctx, access, audit)
   const sales = new SalesService(ctx, access, audit, auth, pricing, payments, cash, inventory)
   const refunds = new RefundService(ctx, access, audit, auth, cash, inventory, sales)
+  const reports = new ReportService(ctx, access, settings, ctx.repos.reports)
   const backups = new BackupService(ctx, access, audit, settings, backupEnv)
   return {
     ctx,
@@ -129,7 +132,8 @@ export function createServices(
     refunds,
     tickets: new TicketService(access, audit, settings, sales),
     backups,
-    reports: new ReportService(ctx, access, settings, ctx.repos.reports),
+    reports,
+    reportExport: new ReportExportService(reports, audit, () => ctx.clock.now(), () => settings.get('app.timezone')),
     auditView: new AuditViewService(access, audit, settings, ctx.repos.auditQuery),
     license: new LicenseService(ctx, access, audit, extras.license ?? defaults.license),
     cloud: new CloudBackupService(ctx, access, audit, backups, extras.cloud ?? defaults.cloud)

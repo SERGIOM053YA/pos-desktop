@@ -3,13 +3,13 @@ import { openDatabase, runMigrations, type DatabaseHandle } from '../../electron
 import { seedDatabase } from '../../electron/database/seed'
 import { FixedClock } from '../../electron/lib/time'
 import { createServices, type ServiceExtras, type Services } from '../../electron/services'
-import { createArgon2Hasher } from '../../electron/services/password'
+import { createScryptHasher } from '../../electron/services/password'
 import type { RoleKey } from '@shared/permissions'
 
 export const MIGRATIONS = resolve(__dirname, '../../electron/database/migrations')
 
-/** Argon2id real con costo bajo para que las pruebas sean rápidas. */
-export const fastHasher = createArgon2Hasher({ memoryCost: 1024, timeCost: 1, parallelism: 1 })
+/** scrypt real con costo bajo (N = 1024) para que las pruebas sean rápidas. */
+export const fastHasher = createScryptHasher({ N: 1024, r: 8, p: 1 })
 
 export interface TestApp {
   handle: DatabaseHandle

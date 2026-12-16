@@ -247,8 +247,8 @@ export class LicenseService {
     // Reloj: la hora no puede ser anterior (más de 1 h) a lo último que este equipo ya vio, y los retrocesos
     // pequeños se acumulan.
     const lastActivity = maxOf(
-      time(this.scalar(`SELECT MAX(created_at) AS v FROM audit_logs WHERE id > ${Math.trunc(row.floorAuditId)}`)),
-      time(this.scalar(`SELECT MAX(created_at) AS v FROM sales WHERE id > ${Math.trunc(row.floorSaleId)}`))
+      time(this.scalar('SELECT MAX(created_at) AS v FROM audit_logs WHERE id > ?', Math.trunc(row.floorAuditId))),
+      time(this.scalar('SELECT MAX(created_at) AS v FROM sales WHERE id > ?', Math.trunc(row.floorSaleId)))
     )
     const reference = maxOf(time(row.lastSeenAt), time(mirror?.lastSeenAt), lastActivity, payload ? Date.parse(payload.issuedAt) : null)
     const previous = time(row.lastObservedAt)
@@ -320,8 +320,9 @@ export class LicenseService {
     return { state: 'read_only', expiresAt: payload.expiresAt, graceEndsAt, daysLeft: 0 }
   }
 
-  private scalar(sql: string): string | null {
-    const row = this.ctx.handle.sqlite.prepare(sql).get() as { v: string | number | null } | undefined
+  /** BE-4C-002: los valores siempre van como parámetros enlazados, nunca interpolados en el SQL. */
+  private scalar(sql: string, ...params: number[]): string | null {
+    const row = this.ctx.handle.sqlite.prepare(sql).get(...params) as { v: string | number | null } | undefined
     return row?.v === null || row?.v === undefined ? null : String(row.v)
   }
 

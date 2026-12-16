@@ -54,4 +54,22 @@ describe('TicketPreview aislado', () => {
     expect(doc).toContain('Content-Security-Policy')
     expect(doc).toContain('.pos-ticket.pt-w58')
   })
+
+  it('UX-4A-001: en Carta el iframe no baja de 190 mm y el contenedor se desplaza en horizontal', () => {
+    const letter = render(<TicketPreview html={'<div class="pos-ticket pt-letter" data-paper="letter">x</div>'} />)
+    const scroll = letter.getByTestId('ticket-preview-scroll')
+    expect(scroll.className).toContain('overflow-x-auto')
+    expect(scroll.className).not.toContain('justify-center')
+    const frame = letter.container.querySelector('iframe')!
+    expect(frame.style.minWidth).toBe('190mm')
+    expect(frame.style.width).toBe('190mm')
+    expect(frame.className).not.toContain('max-w-full')
+    letter.unmount()
+
+    // En rollo térmico se conserva el ajuste al ancho disponible.
+    const roll = render(<TicketPreview html={'<div class="pos-ticket pt-w80" data-paper="80mm">x</div>'} />)
+    const rollFrame = roll.container.querySelector('iframe')!
+    expect(rollFrame.style.minWidth).toBe('')
+    expect(rollFrame.className).toContain('max-w-full')
+  })
 })

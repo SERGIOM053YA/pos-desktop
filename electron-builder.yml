@@ -25,8 +25,8 @@ extraResources:
 asar: true
 asarUnpack:
   - '**/*.node'
-# better-sqlite3 13 y @node-rs/argon2 usan Node-API con binarios precompilados:
-# funcionan en Node y en Electron sin recompilar, por eso no se ejecuta node-gyp.
+# better-sqlite3 13 usa Node-API con binarios precompilados (el hash de contraseñas es node:crypto):
+# funciona en Node y en Electron sin recompilar, por eso no se ejecuta node-gyp.
 npmRebuild: false
 win:
   # PKG-001: icono propio (16–256 px). Se regenera con `npm run icon` (scripts/make-icon.mjs).

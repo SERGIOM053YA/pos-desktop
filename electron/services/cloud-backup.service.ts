@@ -12,6 +12,19 @@ import type { ServiceContext } from './context'
 import { AppError, validation } from './errors'
 import { CloudError, parseWebDavBase, WebDavClient } from './webdav-client'
 
+/**
+ * BE-4C-001: borra un temporal sin lanzar. En Windows el antivirus puede retener el archivo unos
+ * instantes; un temporal huérfano en la carpeta de trabajo no debe convertir en error una subida o
+ * una descarga que ya terminó bien (ni tapar el error original si falló).
+ */
+export function removeQuietly(path: string): void {
+  try {
+    rmSync(path, { force: true })
+  } catch {
+    // Se ignora a propósito: el temporal está cifrado y solo queda en la carpeta de trabajo de la nube.
+  }
+}
+
 export interface CloudEnvironment {
   store: CloudConfigStore
   /** Carpeta de trabajo para los archivos cifrados temporales (`<userData>/cloud-work`). */
@@ -273,8 +286,8 @@ export class CloudBackupService {
       this.env.logger?.error(`Respaldo en la nube falló (${kind})`, appError.message)
       throw appError
     } finally {
-      rmSync(encrypted, { force: true })
-      rmSync(`${encrypted}.partial`, { force: true })
+      removeQuietly(encrypted)
+      removeQuietly(`${encrypted}.partial`)
     }
   }
 
@@ -349,7 +362,7 @@ export class CloudBackupService {
     } catch (error) {
       throw toAppError(error)
     } finally {
-      rmSync(encrypted, { force: true })
+      removeQuietly(encrypted)
     }
     const approved = await this.backups.pickExternalFile(actor.userId, async () => dest)
     this.audit.log({
