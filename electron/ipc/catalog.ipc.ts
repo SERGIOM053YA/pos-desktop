@@ -4,6 +4,9 @@ import { IPC } from '@shared/ipc'
 import { AppError } from '../services/errors'
 import type { HandlerDef, IpcDeps } from './handler'
 
+/** Nombre del archivo con separadores de Windows o POSIX (el diálogo devuelve rutas de Windows). */
+const basename = (path: string) => win32.basename(path)
+
 const categoriesQuery = z.object({ includeInactive: z.boolean().default(false) }).nullish()
 
 /** Unidades, categorías, productos, códigos de barras, imágenes y exportación del catálogo. */

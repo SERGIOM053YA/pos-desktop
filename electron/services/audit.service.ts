@@ -21,7 +21,10 @@ const SENSITIVE_KEYS = new Set([
   'currentPassword',
   'recoveryCode',
   'recoveryCodeHash',
-  'recovery_code_hash'
+  'recovery_code_hash',
+  // Bloque 4C: secretos de la nube.
+  'passphrase',
+  'appPassword'
 ])
 
 /** Quita contraseñas y códigos de cualquier objeto antes de registrarlo. */

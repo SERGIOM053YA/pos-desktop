@@ -9,3 +9,7 @@ coverage/
 .env.*
 *.tsbuildinfo
 _audit_export/
+
+# Bloque 4C: llaves de licencia (la privada nunca se sube)
+*.pem
+*.key

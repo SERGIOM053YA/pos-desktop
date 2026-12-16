@@ -11,6 +11,11 @@ files:
   - '!**/node_modules/better-sqlite3/prebuilds/{darwin,linux,linuxmusl}-*.node'
   - '!**/node_modules/better-sqlite3/prebuilds/win32-arm64.node'
   - '!**/node_modules/better-sqlite3/{deps,src}/**'
+  # Bloque 4C: la herramienta de licencias del dueño y cualquier llave nunca viajan en el instalador.
+  - '!tools{,/**}'
+  - '!**/*.pem'
+  - '!**/*.key'
+  - '!**/license-cli*'
 extraResources:
   - from: electron/database/migrations
     to: migrations

@@ -10,7 +10,16 @@ export function backupHandlers({ services, system, session }: IpcDeps): HandlerD
   return [
     { channel: IPC.backups.status, access: 'session', run: (c) => backups.status(c.userId!) },
     { channel: IPC.backups.list, access: 'session', run: (c) => backups.list(c.userId!) },
-    { channel: IPC.backups.create, access: 'session', run: (c) => backups.createManual(c.userId!) },
+    {
+      channel: IPC.backups.create,
+      access: 'session',
+      run: async (c) => {
+        const backup = await backups.createManual(c.userId!)
+        // Bloque 4C: subida automática en segundo plano (no se espera; un error queda en el historial).
+        services.cloud.afterManualBackup(backup, c.userId!)
+        return backup
+      }
+    },
     { channel: IPC.backups.inspect, access: 'session', run: (c, i) => backups.inspect(c.userId!, i) },
     {
       channel: IPC.backups.pickFile,

@@ -2,6 +2,7 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { authHandlers } from './auth.ipc'
 import { backupHandlers } from './backups.ipc'
 import { catalogHandlers } from './catalog.ipc'
+import { cloudHandlers } from './cloud.ipc'
 import { createInvoker, type HandlerDef, type IpcDeps } from './handler'
 import { inventoryHandlers } from './inventory.ipc'
 import { reportHandlers } from './reports.ipc'
@@ -16,7 +17,8 @@ export function allHandlers(deps: IpcDeps): HandlerDef[] {
     ...inventoryHandlers(deps),
     ...salesHandlers(deps),
     ...backupHandlers(deps),
-    ...reportHandlers(deps)
+    ...reportHandlers(deps),
+    ...cloudHandlers(deps)
   ]
 }
 
