@@ -42,6 +42,7 @@ interface StateRow {
   rollbackMs: number
   floorAuditId: number
   floorSaleId: number
+  lastResetIssuedAt: string | null
 }
 
 interface Mirror {
@@ -50,6 +51,7 @@ interface Mirror {
   trialStartedAt: string
   lastSeenAt: string
   rollbackMs: number
+  lastResetIssuedAt: string | null
   licenseToken: string | null
 }
 
@@ -70,6 +72,10 @@ const reach = (p: LicensePayload) => (p.expiresAt === null ? Number.POSITIVE_INF
 const maxOf = (...values: Array<number | null>) => Math.max(...values.filter((v): v is number => v !== null))
 const minOf = (...values: Array<number | null>) => Math.min(...values.filter((v): v is number => v !== null))
 const iso = (ms: number) => new Date(ms).toISOString()
+const latestIso = (...values: Array<string | null>): string | null => {
+  const times = values.map(time).filter((v): v is number => v !== null)
+  return times.length > 0 ? iso(Math.max(...times)) : null
+}
 
 /**
  * Bloque 4C: licenciamiento offline con Ed25519.
@@ -82,7 +88,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
  * - Reloj: `clock_tampered` (solo lectura) si la hora es más de 1 h anterior a la última vista (marca
  *   monotónica, última venta o último registro de auditoría) o si el retroceso acumulado supera 6 h.
  *   Si el reloj se adelantó por error y quedaron registros con fecha futura, el dueño firma un
- *   `clock_reset` para ese equipo (válido 72 h) que fija una nueva referencia.
+ *   `clock_reset` para ese equipo (válido 72 h y de un solo uso) que fija una nueva referencia.
  * El modo solo lectura lo aplica el Main Process en la capa IPC (ver ipc/license-policy.ts).
  */
 export class LicenseService {
@@ -158,8 +164,16 @@ export class LicenseService {
    * actual y el retroceso acumulado vuelve a cero. Queda en la auditoría.
    */
   private applyClockReset(userId: number, payload: LicensePayload, now: number): LicenseStatus {
-    const from = Date.parse(payload.issuedAt) - CLOCK_TOLERANCE_MS
+    const issued = Date.parse(payload.issuedAt)
+    const from = issued - CLOCK_TOLERANCE_MS
     const until = Date.parse(payload.expiresAt!)
+    // Un ajuste se usa UNA sola vez: se rechaza cualquiera emitido igual o antes que el último aplicado. La
+    // referencia vive en la base, en la copia de userData y en la auditoría (solo inserción), así que regresar
+    // el reloj a la ventana de un ajuste viejo y volver a pegarlo no sirve.
+    const lastReset = this.lastResetIssuedAt()
+    if (lastReset !== null && issued <= lastReset) {
+      throw new AppError('LICENSE_INVALID', 'Ese ajuste de reloj ya se usó en este equipo; pide uno nuevo al dueño')
+    }
     if (now < from || now > until) {
       throw new AppError('LICENSE_INVALID', 'El ajuste de reloj ya no es válido (dura 72 h desde que se emite); pide uno nuevo con la fecha correcta en el equipo')
     }
@@ -171,9 +185,9 @@ export class LicenseService {
       this.ctx.handle.sqlite
         .prepare(
           `UPDATE license_state SET last_seen_at = ?, last_observed_at = ?, rollback_ms = 0, activity_floor_audit_id = ?,
-                  activity_floor_sale_id = ?, updated_at = ? WHERE id = 1`
+                  activity_floor_sale_id = ?, last_reset_issued_at = ?, updated_at = ? WHERE id = 1`
         )
-        .run(iso(now), iso(now), floorAudit, floorSale, iso(now))
+        .run(iso(now), iso(now), floorAudit, floorSale, payload.issuedAt, iso(now))
       this.audit.log({
         userId,
         action: 'license.clock_reset',
@@ -184,8 +198,24 @@ export class LicenseService {
         newData: { resetId: payload.id, issuedAt: payload.issuedAt, floorAuditId: floorAudit, floorSaleId: floorSale }
       })
     })
-    this.writeMirror({ reset: { lastSeenAt: iso(now) } })
+    this.writeMirror({ reset: { lastSeenAt: iso(now), issuedAt: payload.issuedAt } })
     return this.evaluate()
+  }
+
+  /** Emisión del último ajuste de reloj aplicado: el mayor entre la base, la copia y la auditoría. */
+  private lastResetIssuedAt(): number | null {
+    const audited = this.ctx.handle.sqlite
+      .prepare("SELECT new_data AS d FROM audit_logs WHERE action = 'license.clock_reset'")
+      .all() as Array<{ d: string | null }>
+    const fromAudit = audited.map((r) => {
+      try {
+        return time((JSON.parse(r.d ?? '{}') as { issuedAt?: string }).issuedAt)
+      } catch {
+        return null
+      }
+    })
+    const all = [time(this.readRow()?.lastResetIssuedAt), time(this.readMirror()?.lastResetIssuedAt), ...fromAudit].filter((v): v is number => v !== null)
+    return all.length > 0 ? Math.max(...all) : null
   }
 
   // ---------------------------------------------------------------------------
@@ -300,7 +330,8 @@ export class LicenseService {
       .prepare(
         `SELECT license_token AS licenseToken, trial_started_at AS trialStartedAt, trial_machine_id AS trialMachineId,
                 last_seen_at AS lastSeenAt, last_observed_at AS lastObservedAt, rollback_ms AS rollbackMs,
-                activity_floor_audit_id AS floorAuditId, activity_floor_sale_id AS floorSaleId
+                activity_floor_audit_id AS floorAuditId, activity_floor_sale_id AS floorSaleId,
+                last_reset_issued_at AS lastResetIssuedAt
          FROM license_state WHERE id = 1`
       )
       .get() as StateRow | undefined
@@ -316,10 +347,11 @@ export class LicenseService {
     const lastSeen = iso(maxOf(now, time(mirror?.lastSeenAt)))
     this.ctx.handle.sqlite
       .prepare(
-        `INSERT OR IGNORE INTO license_state (id, license_token, trial_started_at, trial_machine_id, last_seen_at, last_observed_at, rollback_ms, updated_at)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT OR IGNORE INTO license_state (id, license_token, trial_started_at, trial_machine_id, last_seen_at, last_observed_at, rollback_ms,
+                                              last_reset_issued_at, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(mirror?.licenseToken ?? null, start, this.env.machineId, lastSeen, iso(now), mirror?.rollbackMs ?? 0, iso(now))
+      .run(mirror?.licenseToken ?? null, start, this.env.machineId, lastSeen, iso(now), mirror?.rollbackMs ?? 0, mirror?.lastResetIssuedAt ?? null, iso(now))
     const row = this.readRow()!
     this.writeMirror({})
     return row
@@ -347,7 +379,8 @@ export class LicenseService {
       time(mirror.trialStartedAt) !== trialStart ||
       mirror.rollbackMs !== rollback ||
       now - (time(mirror.lastSeenAt) ?? 0) >= WRITE_EVERY_MS ||
-      (row.licenseToken !== null && mirror.licenseToken !== row.licenseToken)
+      (row.licenseToken !== null && mirror.licenseToken !== row.licenseToken) ||
+      (row.lastResetIssuedAt !== null && mirror.lastResetIssuedAt !== row.lastResetIssuedAt)
     if (needsRow || mirrorStale) this.writeMirror({})
   }
 
@@ -364,6 +397,7 @@ export class LicenseService {
           trialStartedAt: data.trialStartedAt,
           lastSeenAt: data.lastSeenAt,
           rollbackMs: typeof data.rollbackMs === 'number' && Number.isFinite(data.rollbackMs) ? data.rollbackMs : 0,
+          lastResetIssuedAt: typeof data.lastResetIssuedAt === 'string' ? data.lastResetIssuedAt : null,
           licenseToken: typeof data.licenseToken === 'string' ? data.licenseToken : null
         }
       }
@@ -377,7 +411,7 @@ export class LicenseService {
    * Escribe la copia con lo que hay en la base, sin retroceder fechas ni el retroceso acumulado (salvo un
    * ajuste de reloj firmado, `reset`). Nunca lanza.
    */
-  private writeMirror(changes: { licenseToken?: string; reset?: { lastSeenAt: string } }): void {
+  private writeMirror(changes: { licenseToken?: string; reset?: { lastSeenAt: string; issuedAt: string } }): void {
     const row = this.readRow()
     if (!row) return
     const previous = this.readMirror()
@@ -387,6 +421,7 @@ export class LicenseService {
       trialStartedAt: iso(minOf(time(row.trialStartedAt), time(previous?.trialStartedAt))),
       lastSeenAt: changes.reset ? changes.reset.lastSeenAt : iso(maxOf(time(row.lastSeenAt), time(previous?.lastSeenAt))),
       rollbackMs: changes.reset ? 0 : Math.max(row.rollbackMs, previous?.rollbackMs ?? 0),
+      lastResetIssuedAt: latestIso(row.lastResetIssuedAt, previous?.lastResetIssuedAt ?? null, changes.reset?.issuedAt ?? null),
       licenseToken: changes.licenseToken ?? row.licenseToken ?? previous?.licenseToken ?? null
     }
     this.mirrorCache = next

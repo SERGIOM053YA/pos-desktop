@@ -88,6 +88,8 @@ export const licenseState = sqliteTable(
     /** Tras un ajuste de reloj firmado por el dueño, la actividad con id ≤ a estos se ignora como referencia. */
     activityFloorAuditId: integer('activity_floor_audit_id').notNull().default(0),
     activityFloorSaleId: integer('activity_floor_sale_id').notNull().default(0),
+    /** Emisión del último ajuste de reloj aplicado: uno igual o anterior se rechaza (no se puede reutilizar). */
+    lastResetIssuedAt: text('last_reset_issued_at'),
     updatedAt: text('updated_at').notNull()
   },
   () => [check('license_state_singleton_check', sql`id = 1`)]

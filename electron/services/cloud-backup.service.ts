@@ -22,6 +22,11 @@ export interface CloudEnvironment {
   /** Solo pruebas: permite http:// contra un servidor simulado. Nunca se toma de la configuración. */
   allowInsecureHttp?: boolean
   timeoutMs?: number
+  /**
+   * Plazo TOTAL de una subida (además de la inactividad del socket): un servidor que gotea bytes no debe
+   * ocupar la cola para siempre. Por defecto 30 min (5 GB de cuota a ~3 MB/s).
+   */
+  uploadDeadlineMs?: number
   /** Costo de scrypt (log2 N). Solo las pruebas lo bajan. */
   kdfLog2N?: number
 }
@@ -30,6 +35,7 @@ export interface CloudEnvironment {
 export const REMOTE_ROOT = 'POS-Desktop'
 /** Tope de descarga: cuota de 5 GB por usuario. */
 const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024 * 1024
+const DEFAULT_UPLOAD_DEADLINE_MS = 30 * 60 * 1000
 
 /**
  * Bloque 4C: respaldo cifrado en la nube por WebDAV (Nextcloud / ownCloud).
@@ -61,6 +67,14 @@ export class CloudBackupService {
 
   /** Origen HTTPS exacto configurado (para la lista blanca de red de main.ts); null si no hay. */
   allowedOrigin(): string | null {
+    // Se consulta en cada petición de red de la ventana: se guarda en memoria y se invalida al configurar.
+    if (this.originCache === undefined) this.originCache = this.computeOrigin()
+    return this.originCache
+  }
+
+  private originCache: string | null | undefined = undefined
+
+  private computeOrigin(): string | null {
     const config = this.env.store.load()
     if (!config) return null
     try {
@@ -107,6 +121,7 @@ export class CloudBackupService {
       allowPrivateNetwork: data.allowPrivateNetwork
     }
     this.env.store.save(config)
+    this.originCache = undefined
     this.audit.log({
       userId: actor.userId,
       action: 'backup.cloud_configured',
@@ -128,6 +143,7 @@ export class CloudBackupService {
   clear(actorId: number): CloudBackupStatus {
     const actor = this.access.require(actorId, 'backups.restore')
     this.env.store.clear()
+    this.originCache = undefined
     this.audit.log({ userId: actor.userId, action: 'backup.cloud_cleared', module: 'backups', entity: 'cloud' })
     return this.snapshot()
   }
@@ -209,7 +225,8 @@ export class CloudBackupService {
         throw new CloudError('integrity', 'El archivo del respaldo cambió desde que se creó (SHA-256 distinto); no se sube')
       }
       const { bytes } = await encryptBackupFile(backup.filePath, encrypted, config.passphrase, this.env.kdfLog2N)
-      const client = this.client(config, signal)
+      const deadline = AbortSignal.timeout(this.env.uploadDeadlineMs ?? DEFAULT_UPLOAD_DEADLINE_MS)
+      const client = this.client(config, signal ? AbortSignal.any([signal, deadline]) : deadline)
       const folder = await this.ensureFolder(client)
       const target = client.urlFor([REMOTE_ROOT, this.env.machineId, remoteName])
       await client.put(target, encrypted, bytes)

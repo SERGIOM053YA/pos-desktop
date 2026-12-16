@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, win32 } from 'node:path'
+import { dirname } from 'node:path'
 
 /**
  * Bloque 4C: huella del equipo para atar las licencias.
@@ -38,11 +38,12 @@ export interface MachineIdDeps {
   writeNew(path: string, content: string): void
 }
 
-/** reg.exe por ruta absoluta: no se resuelve por PATH ni por la carpeta actual (evita un «reg.exe» plantado). */
-export function regExePath(env: NodeJS.ProcessEnv = process.env): string {
-  const root = env['SystemRoot'] ?? env['SYSTEMROOT'] ?? env['windir'] ?? 'C:\\Windows'
-  return win32.join(/^[A-Za-z]:[\\/]/.test(root) ? root : 'C:\\Windows', 'System32', 'reg.exe')
-}
+/**
+ * reg.exe por ruta absoluta FIJA. No se usa %SystemRoot% ni PATH: ambos los controla quien lanza el proceso,
+ * y bastaría con apuntarlos a un «reg.exe» falso que imprima el MachineGuid de otro equipo. Si Windows está
+ * en otra unidad, la consulta falla y se usa la huella persistida en userData (sigue siendo estable).
+ */
+export const REG_EXE = 'C:\\Windows\\System32\\reg.exe'
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -50,7 +51,7 @@ export const systemMachineIdDeps: MachineIdDeps = {
   platform: process.platform,
   readWindowsGuid: () => {
     try {
-      const out = execFileSync(regExePath(), ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'], {
+      const out = execFileSync(REG_EXE, ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 5000

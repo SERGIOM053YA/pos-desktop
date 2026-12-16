@@ -10,6 +10,7 @@ CREATE TABLE `license_state` (
 	`rollback_ms` integer DEFAULT 0 NOT NULL,
 	`activity_floor_audit_id` integer DEFAULT 0 NOT NULL,
 	`activity_floor_sale_id` integer DEFAULT 0 NOT NULL,
+	`last_reset_issued_at` text,
 	`updated_at` text NOT NULL,
 	CONSTRAINT "license_state_singleton_check" CHECK(id = 1)
 );

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "1d35f252-f0d5-44cb-b930-2ba65a348968",
+  "id": "c9ffa433-bd18-4aff-b1e5-cf0932e49501",
   "prevId": "32d16b14-0d5a-4005-94e8-43b4a4b79673",
   "tables": {
     "permissions": {
@@ -2590,6 +2590,13 @@
           "notNull": true,
           "autoincrement": false,
           "default": 0
+        },
+        "last_reset_issued_at": {
+          "name": "last_reset_issued_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
         },
         "updated_at": {
           "name": "updated_at",

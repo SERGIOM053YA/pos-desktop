@@ -18,7 +18,7 @@ import { CloudConfigStore, safeStorageSecretStore, type SecretStore } from '../.
 import { runExitBackup } from '../../electron/services/exit-backup'
 import { formatMachineId } from '../../electron/services/machine-id'
 import { isRequestAllowed } from '../../electron/services/network-policy'
-import { CloudError, isPrivateAddress, MAX_MULTISTATUS_ENTRIES, MAX_TEXT_BYTES, parseMultistatus, parseWebDavBase, WebDavClient, httpError, mapNetworkError } from '../../electron/services/webdav-client'
+import { CloudError, isPrivateAddress, MAX_MULTISTATUS_ENTRIES, MAX_TEXT_BYTES, parseMultistatus, parseWebDavBase, WebDavClient, httpError, mapNetworkError, xmlText } from '../../electron/services/webdav-client'
 import { SessionManager } from '../../electron/session'
 import { selfSignedCert } from '../helpers/self-signed-cert'
 import { makeTempDir, removeTempDir } from '../helpers/temp-dir'
@@ -169,7 +169,7 @@ afterEach(async () => {
   removeTempDir(dir)
 })
 
-async function boot(options: { allowInsecureHttp?: boolean; timeoutMs?: number; secrets?: SecretStore } = {}) {
+async function boot(options: { allowInsecureHttp?: boolean; timeoutMs?: number; secrets?: SecretStore; uploadDeadlineMs?: number } = {}) {
   const logs: string[] = []
   const logger: Logger = { info: (m) => logs.push(m), error: (m, e) => logs.push(`${m} ${e instanceof Error ? e.message : String(e ?? '')}`) }
   app = await createTestApp(
@@ -181,6 +181,7 @@ async function boot(options: { allowInsecureHttp?: boolean; timeoutMs?: number; 
         logger,
         allowInsecureHttp: options.allowInsecureHttp ?? true,
         timeoutMs: options.timeoutMs ?? 2000,
+        uploadDeadlineMs: options.uploadDeadlineMs,
         kdfLog2N: 14
       }
     },
@@ -703,5 +704,55 @@ describe('Ronda 2 (R1-03, R1-05, R1-08, R1-09)', () => {
     expect(parseMultistatus('<d:response><d:href/><d:href>/a/b</d:href><d:getcontentlength>9999999999999999</d:getcontentlength></d:response><d:response>')).toEqual([
       { name: 'b', href: '/a/b', isCollection: false, sizeBytes: null, modifiedAt: null }
     ])
+  })
+})
+
+describe('Ronda 3 (N-02, N-06)', () => {
+  it('N-02: PROPFIND con comentarios, CDATA y entidades numéricas (como algunos servidores WebDAV)', () => {
+    const xml = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+      <!-- <d:response><d:href>/fantasma</d:href></d:response> -->
+      <d:response><d:href><![CDATA[/dav/POS-Desktop/a&b.enc]]></d:href><d:propstat><d:prop><d:getcontentlength>10</d:getcontentlength></d:prop></d:propstat></d:response>
+      <D:RESPONSE><D:HREF>/dav/POS-Desktop&#47;x&#x2D;y.enc</D:HREF></D:RESPONSE>
+      <d:response><d:href>/dav/<![CDATA[</d:href></d:response>]]>z.enc</d:href></d:response>
+    </d:multistatus>`
+    expect(parseMultistatus(xml).map((e) => [e.href, e.name, e.sizeBytes])).toEqual([
+      ['/dav/POS-Desktop/a&b.enc', 'a&b.enc', 10],
+      ['/dav/POS-Desktop/x-y.enc', 'x-y.enc', null],
+      ['/dav/</d:href></d:response>z.enc', 'd:response>z.enc', null]
+    ])
+    expect(xmlText(' &lt;a&gt; &amp;amp; &quot;&apos; &#0; &#x110000; ')).toBe('<a> &amp; "\' &#0; &#x110000;')
+    // Comentario o CDATA sin cerrar: se ignora el resto, sin colgarse.
+    expect(parseMultistatus('<d:response><d:href>/a</d:href></d:response><!-- sin cierre <d:response><d:href>/b</d:href></d:response>')).toHaveLength(1)
+    const started = performance.now()
+    parseMultistatus('<!--<![CDATA['.repeat(140_000))
+    parseMultistatus('<!'.repeat(900_000))
+    expect(performance.now() - started).toBeLessThan(1500)
+  })
+
+  it('N-06: una subida que no termina se corta por el plazo total aunque el socket siga vivo', async () => {
+    const { ok, call } = await boot({ timeoutMs: 20_000, uploadDeadlineMs: 400 })
+    await ok(IPC.cloud.configure, config())
+    dav.modeFor = { PUT: 'hang' }
+    const started = Date.now()
+    expect(await call(IPC.cloud.upload)).toMatchObject({ ok: false, code: 'CLOUD_FAILED', message: expect.stringContaining('tiempo') })
+    expect(Date.now() - started).toBeLessThan(5000)
+    // La cola queda libre: la siguiente subida funciona.
+    dav.modeFor = {}
+    expect(await ok<CloudUploadResult>(IPC.cloud.upload)).toMatchObject({ backup: { cloudStatus: 'uploaded' } })
+  })
+
+  it('allowedOrigin se calcula una vez y se invalida al configurar o borrar', async () => {
+    let loads = 0
+    const secrets = memorySecretStore()
+    const counting: SecretStore = { ...secrets, decrypt: (d) => (loads++, secrets.decrypt(d)) }
+    const { ok, app: a } = await boot({ secrets: counting, allowInsecureHttp: true })
+    await ok(IPC.cloud.configure, config({ url: 'https://nube.ejemplo.mx/dav/' }))
+    loads = 0
+    for (let i = 0; i < 50; i++) expect(a.services.cloud.allowedOrigin()).toBe('https://nube.ejemplo.mx')
+    expect(loads).toBeLessThanOrEqual(1)
+    await ok(IPC.cloud.configure, config({ url: 'https://otra.ejemplo.mx/dav/' }))
+    expect(a.services.cloud.allowedOrigin()).toBe('https://otra.ejemplo.mx')
+    await ok(IPC.cloud.clear)
+    expect(a.services.cloud.allowedOrigin()).toBeNull()
   })
 })

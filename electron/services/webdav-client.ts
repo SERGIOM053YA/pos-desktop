@@ -326,13 +326,21 @@ export class WebDavClient {
   }
 }
 
+const CLOSE_GUARD_MS = 5000
+
 /** Destruye (si hace falta) un flujo de lectura y espera a que libere su descriptor. */
 function closeStream(stream: NodeJS.ReadableStream | undefined): Promise<void> {
   if (!stream) return Promise.resolve()
   const readable = stream as Readable
   if (readable.closed) return Promise.resolve()
   return new Promise((resolve) => {
-    readable.once('close', () => resolve())
+    // Tope de seguridad: un flujo que nunca emitiera 'close' no debe colgar la cola de subidas.
+    const guard = setTimeout(resolve, CLOSE_GUARD_MS)
+    guard.unref()
+    readable.once('close', () => {
+      clearTimeout(guard)
+      resolve()
+    })
     readable.destroy()
   })
 }
@@ -376,7 +384,7 @@ export function mapNetworkError(error: unknown): CloudError {
   if (code === 'POS_BLOCKED_ADDRESS') {
     return new CloudError('blocked_address', 'El servidor resuelve a una dirección de red privada; activa «Servidor en mi red local» si es intencional')
   }
-  if (name === 'AbortError' || code === 'ABORT_ERR') return new CloudError('timeout', 'La subida se canceló por tiempo')
+  if (name === 'AbortError' || name === 'TimeoutError' || code === 'ABORT_ERR') return new CloudError('timeout', 'La subida se canceló por tiempo')
   if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT') return new CloudError('timeout', 'El servidor no respondió a tiempo')
   if (/CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO_VERIFY/i.test(code)) {
     return new CloudError('tls', 'El certificado HTTPS del servidor no es válido; no se envió nada')
@@ -391,11 +399,12 @@ const TAG_RE = /<(\/?)(?:[A-Za-z_][\w.-]{0,64}:)?([A-Za-z_][\w.-]{0,64})(?:\s[^<
  * Lee una respuesta 207 Multi-Status (prefijos de espacio de nombres variables). Recorre las etiquetas una
  * sola vez (tiempo lineal, sin retroceso) y acepta como máximo MAX_MULTISTATUS_ENTRIES respuestas.
  */
-export function parseMultistatus(xml: string): RemoteEntry[] {
-  if (xml.length > MAX_TEXT_BYTES) throw new CloudError('http', 'Respuesta del servidor demasiado grande')
+export function parseMultistatus(input: string): RemoteEntry[] {
+  if (input.length > MAX_TEXT_BYTES) throw new CloudError('http', 'Respuesta del servidor demasiado grande')
   const entries: RemoteEntry[] = []
   let current: { href: string | null; collection: boolean; length: string | null; modified: string | null } | null = null
   let capture: { field: 'href' | 'length' | 'modified'; start: number } | null = null
+  const xml = flattenOpaque(input)
   TAG_RE.lastIndex = 0
   for (let m = TAG_RE.exec(xml); m !== null; m = TAG_RE.exec(xml)) {
     const closing = m[1] === '/'
@@ -412,7 +421,7 @@ export function parseMultistatus(xml: string): RemoteEntry[] {
       continue
     }
     if (current && capture && (name === 'href' || name === 'getcontentlength' || name === 'getlastmodified')) {
-      const value = xml.slice(capture.start, m.index).trim()
+      const value = xmlText(xml.slice(capture.start, m.index))
       if (current[capture.field] === null) current[capture.field] = value
       capture = null
     } else if (name === 'response' && current) {
@@ -427,11 +436,51 @@ export function parseMultistatus(xml: string): RemoteEntry[] {
   return entries
 }
 
+/**
+ * Quita comentarios y convierte secciones CDATA en texto escapado, en una sola pasada con indexOf (lineal).
+ * Así nada dentro de un comentario o un CDATA puede contarse como etiqueta.
+ */
+function flattenOpaque(xml: string): string {
+  if (!xml.includes('<!')) return xml
+  const out: string[] = []
+  let at = 0
+  for (;;) {
+    const start = xml.indexOf('<!', at)
+    if (start === -1) break
+    if (xml.startsWith('<!--', start)) {
+      const end = xml.indexOf('-->', start + 4)
+      out.push(xml.slice(at, start))
+      at = end === -1 ? xml.length : end + 3
+    } else if (xml.startsWith('<![CDATA[', start)) {
+      const end = xml.indexOf(']]>', start + 9)
+      const inner = xml.slice(start + 9, end === -1 ? xml.length : end)
+      out.push(xml.slice(at, start), inner.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'))
+      at = end === -1 ? xml.length : end + 3
+    } else {
+      out.push(xml.slice(at, start + 2))
+      at = start + 2
+    }
+  }
+  out.push(xml.slice(at))
+  return out.join('')
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+/** Texto de un elemento: decodifica entidades XML (con nombre y numéricas). */
+export function xmlText(raw: string): string {
+  return raw.trim().replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos);/g, (whole, ref: string) => {
+    if (ref[0] !== '#') return ENTITIES[ref]!
+    const code = ref[1] === 'x' ? Number.parseInt(ref.slice(2), 16) : Number.parseInt(ref.slice(1), 10)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
+  })
+}
+
 function toEntry(raw: { href: string | null; collection: boolean; length: string | null; modified: string | null }): RemoteEntry | null {
   if (!raw.href) return null
   let decoded: string
   try {
-    decoded = decodeURIComponent(raw.href.replace(/&amp;/g, '&'))
+    decoded = decodeURIComponent(raw.href)
   } catch {
     return null
   }

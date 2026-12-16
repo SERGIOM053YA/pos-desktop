@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { IPC, type IpcChannel } from '@shared/ipc'
@@ -608,5 +608,88 @@ describe('reloj: ataques graduales, base ajena y ajuste firmado (R1-01, R1-02)',
     expect(foreign.status()).toMatchObject({ type: 'trial', state: 'read_only', writable: false, machineId: OTHER_MACHINE, message: expect.stringContaining('otro equipo') })
     expect(() => foreign.assertWritable()).toThrow(expect.objectContaining({ code: 'LICENSE_READ_ONLY' }))
     expect(foreign.activate(a.superadminId, { token: issue('annual', START, 365, OTHER_MACHINE) })).toMatchObject({ type: 'annual', state: 'active', writable: true })
+  })
+})
+
+describe('Ronda 3 (N-01, N-04, N-05)', () => {
+  it('N-01: un clock_reset es de un solo uso; regresar el reloj a su ventana y pegarlo otra vez no revive nada', async () => {
+    const a = await boot()
+    const r = await loggedIn(a)
+    const product = await prepareShop(r, a)
+    await r.ok(IPC.license.activate, { token: issue('monthly', START, 30) })
+    // Día 10: un error de reloj legítimo y su ajuste firmado.
+    await liveDays(a, r, 10)
+    const resetAt = a.clock.now().toISOString()
+    const reset = issue('clock_reset', resetAt, 2)
+    a.clock.advanceDays(400)
+    await r.ok(IPC.auth.login, { username: SUPERADMIN.username, password: SUPERADMIN.password })
+    a.clock.set(resetAt)
+    expect(a.services.license.status().state).toBe('clock_tampered')
+    expect(await r.ok<LicenseStatus>(IPC.license.activate, { token: reset })).toMatchObject({ state: 'active', writable: true })
+
+    // La mensual vence; el cliente intenta reutilizar el mismo ajuste (reloj de nuevo en su ventana).
+    await liveDays(a, r, 40)
+    expect(a.services.license.status().writable).toBe(false)
+    a.clock.set(new Date(Date.parse(resetAt) + 3_600_000).toISOString())
+    expect(await r.call(IPC.license.activate, { token: reset })).toMatchObject({ ok: false, code: 'LICENSE_INVALID', message: expect.stringContaining('ya se usó') })
+    // Un ajuste más antiguo que el último aplicado también se rechaza.
+    const older = issue('clock_reset', new Date(Date.parse(resetAt) - 3_600_000).toISOString(), 2)
+    expect(await r.call(IPC.license.activate, { token: older })).toMatchObject({ ok: false, message: expect.stringContaining('ya se usó') })
+    expect(a.services.license.status().writable).toBe(false)
+    expect(await r.call(IPC.sales.complete, sale(product.id))).toMatchObject({ ok: false, code: 'LICENSE_READ_ONLY' })
+
+    // Ni borrando la fila ni la copia de userData: la auditoría (solo inserción) recuerda el ajuste.
+    a.handle.sqlite.prepare('DELETE FROM license_state').run()
+    rmSync(join(dir, 'license-state.json'), { force: true })
+    const fresh = new LicenseService(a.services.ctx, a.services.access, a.services.audit, { machineId: MACHINE, publicKeyPem: keys.publicPem, mirrorFile: null })
+    expect(() => fresh.activate(a.superadminId, { token: reset })).toThrow(/ya se usó/)
+  })
+
+  it('N-01: un ajuste emitido durante la prueba no revive la prueba vencida', async () => {
+    const a = await boot()
+    const r = await loggedIn(a)
+    await liveDays(a, r, 5)
+    const resetAt = a.clock.now().toISOString()
+    const reset = issue('clock_reset', resetAt, 2)
+    expect(await r.ok<LicenseStatus>(IPC.license.activate, { token: reset })).toMatchObject({ type: 'trial', state: 'active' })
+    await liveDays(a, r, 60)
+    expect(a.services.license.status()).toMatchObject({ type: 'trial', state: 'read_only' })
+    a.clock.set(resetAt)
+    expect(await r.call(IPC.license.activate, { token: reset })).toMatchObject({ ok: false, code: 'LICENSE_INVALID' })
+    expect(a.services.license.status().writable).toBe(false)
+  })
+
+  it('N-04: un clock_reset guardado a mano como licencia (base o copia) no cuenta como licencia', async () => {
+    const a = await boot()
+    const reset = issue('clock_reset', START, 3)
+    a.services.license.initialize()
+    a.handle.sqlite.prepare('UPDATE license_state SET license_token = ?').run(reset)
+    const mirrorFile = join(dir, 'license-state.json')
+    writeFileSync(mirrorFile, JSON.stringify({ ...JSON.parse(readFileSync(mirrorFile, 'utf8')), licenseToken: reset }))
+    const restarted = new LicenseService(a.services.ctx, a.services.access, a.services.audit, { machineId: MACHINE, publicKeyPem: keys.publicPem, mirrorFile })
+    expect(restarted.status()).toMatchObject({ type: 'trial', licenseId: null, message: expect.stringContaining('no es válida') })
+    // Pasada la prueba, el «ajuste» guardado no da 72 h + gracia de operación.
+    a.clock.advanceDays(TRIAL_DAYS)
+    expect(restarted.status()).toMatchObject({ type: 'trial', state: 'read_only', writable: false })
+  })
+
+  it('N-05: el retroceso acumulado se hereda de la copia por cada camino (fila nueva y fila existente)', async () => {
+    const mirrorFile = join(dir, 'license-state.json')
+    const tampered = { v: 1, machineId: MACHINE, trialStartedAt: START, lastSeenAt: START, rollbackMs: ROLLBACK_LIMIT_MS + 60_000, licenseToken: null }
+    // Camino 1: la fila no existe; ensureRow debe tomar rollbackMs de la copia.
+    writeFileSync(mirrorFile, JSON.stringify(tampered))
+    const a = await boot()
+    expect(a.services.license.status().state).toBe('clock_tampered')
+    expect((a.handle.sqlite.prepare('SELECT rollback_ms AS r FROM license_state').get() as { r: number }).r).toBeGreaterThan(ROLLBACK_LIMIT_MS)
+    // Camino 2: la fila existe con rollback 0 (editada); evaluate debe tomar el máximo con la copia.
+    a.handle.sqlite.prepare('UPDATE license_state SET rollback_ms = 0').run()
+    writeFileSync(mirrorFile, JSON.stringify(tampered))
+    const restarted = new LicenseService(a.services.ctx, a.services.access, a.services.audit, { machineId: MACHINE, publicKeyPem: keys.publicPem, mirrorFile })
+    expect(restarted.status().state).toBe('clock_tampered')
+    // Y la copia no puede BAJARLO: con la fila en el límite y la copia en 0, sigue alterado.
+    a.handle.sqlite.prepare('UPDATE license_state SET rollback_ms = ?').run(ROLLBACK_LIMIT_MS + 60_000)
+    writeFileSync(mirrorFile, JSON.stringify({ ...tampered, rollbackMs: 0 }))
+    const again = new LicenseService(a.services.ctx, a.services.access, a.services.audit, { machineId: MACHINE, publicKeyPem: keys.publicPem, mirrorFile })
+    expect(again.status().state).toBe('clock_tampered')
   })
 })

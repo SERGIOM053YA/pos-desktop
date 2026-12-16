@@ -1,8 +1,10 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CLOCK_RESET_MAX_MS, loadPublicKey, MACHINE_ID_PATTERN, parsePayload, TOKEN_PREFIX, verifyLicense, type LicensePayload } from '../../electron/services/license-token'
 import { loadPrivateKey, newLicenseId, signLicense } from '../../tools/license-signer'
-import { formatMachineId, regExePath, resolveMachineId, type MachineIdDeps } from '../../electron/services/machine-id'
+import { formatMachineId, REG_EXE, resolveMachineId, type MachineIdDeps } from '../../electron/services/machine-id'
 import { LICENSE_PUBLIC_KEY_PEM } from '../../electron/services/license-public-key'
 
 /** Par Ed25519 real generado en memoria para cada bloque de pruebas. */
@@ -238,12 +240,10 @@ describe('Ronda 2: ajuste de reloj firmado y reg.exe absoluto', () => {
     expect(parsePayload(payload({ type: 'clock_reset', issuedAt, expiresAt: at(-1) }))).toBeNull()
   })
 
-  it('reg.exe se invoca por ruta absoluta de System32, nunca por PATH', () => {
-    expect(regExePath({ SystemRoot: 'C:\\Windows' })).toBe('C:\\Windows\\System32\\reg.exe')
-    expect(regExePath({ SYSTEMROOT: 'D:\\WIN' })).toBe('D:\\WIN\\System32\\reg.exe')
-    expect(regExePath({ windir: 'E:/Windows' })).toBe('E:\\Windows\\System32\\reg.exe')
-    // Valores relativos o sin unidad (manipulables) caen al valor por defecto.
-    for (const bad of ['Windows', '.\\x', '\\\\servidor\\share', '']) expect(regExePath({ SystemRoot: bad })).toBe('C:\\Windows\\System32\\reg.exe')
-    expect(regExePath({})).toBe('C:\\Windows\\System32\\reg.exe')
+  it('reg.exe se invoca por ruta absoluta fija (ni PATH ni %SystemRoot%, que controla quien lanza la app)', () => {
+    expect(REG_EXE).toBe('C:\\Windows\\System32\\reg.exe')
+    const source = readFileSync(resolve(__dirname, '../../electron/services/machine-id.ts'), 'utf8')
+    expect(source).toContain('execFileSync(REG_EXE,')
+    expect(source).not.toMatch(/process\.env|SystemRoot'\]|windir'\]/)
   })
 })
