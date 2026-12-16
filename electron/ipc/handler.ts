@@ -49,7 +49,13 @@ export interface SystemActions {
   /** Bloque 4A: diálogo nativo para elegir una imagen PNG/JPG/WebP; null si se canceló. */
   pickImageFile?(): Promise<string | null>
   /** Bloque 4A: «Guardar como» de un libro de Excel (.xlsx); devuelve la ruta o null si se canceló. */
-  saveExcelFile?(suggestedName: string, content: Buffer): Promise<string | null>
+  saveExcelFile?(suggestedName: string, content: Buffer, options?: SaveExcelOptions): Promise<string | null>
+}
+
+/** Bloque 4B: título del diálogo y nombre de respaldo si el sugerido no es válido. */
+export interface SaveExcelOptions {
+  title: string
+  fallbackName: string
 }
 
 /** Convierte cualquier error en un resultado uniforme sin filtrar detalles internos. */

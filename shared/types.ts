@@ -508,6 +508,8 @@ export interface ReportDayRow extends ReportFigures {
 export interface ReportCashierRow extends ReportFigures {
   userId: number
   userName: string
+  /** Bloque 4B · ticket promedio = cobrado (gross) ÷ tickets, en centavos con redondeo half-up (BigInt). 0 sin tickets. */
+  averageTicket: number
 }
 
 export interface ReportProductRow {
@@ -539,6 +541,19 @@ export interface ReportRegisterRow {
   countedCash: number | null
   difference: number | null
   totalSales: number | null
+  /** Bloque 4B · detalle del corte (centavos). */
+  status: 'open' | 'closed'
+  openingAmount: number
+  /** Efectivo cobrado (pagos en efectivo confirmados de ventas vigentes). */
+  cashSales: number
+  /** Transferencias confirmadas de ventas vigentes. */
+  transferSales: number
+  movementsIn: number
+  movementsOut: number
+  cashRefunds: number
+  salesCount: number
+  /** Fondo + efectivo cobrado + entradas − salidas − devoluciones en efectivo, calculado ahora (también en cajas abiertas). */
+  expectedCashNow: number
 }
 
 export interface SalesReportDto {
@@ -552,8 +567,125 @@ export interface SalesReportDto {
   byDay: ReportDayRow[]
   byCashier: ReportCashierRow[]
   topProducts: ReportProductRow[]
+  /** Bloque 4B: cuántos productos tuvo el periodo antes de recortar a `topProducts` (para avisar si la tabla no está completa). */
+  topProductsTotal: number
   byPayment: ReportPaymentRow[]
+  /** Solo con reports.global (Bloque 4B, ronda 2): con reports.own siempre vacío. */
   registers: ReportRegisterRow[]
+}
+
+/** Bloque 4B · línea de un ticket en «Ventas con detalle». Importes en centavos. */
+export interface SalesDetailLine {
+  saleDetailId: number
+  productId: number
+  productName: string
+  factor: number
+  baseUnit: BaseUnit
+  /** Cantidad en unidad base. */
+  qty: number
+  /** Precio por unidad comercial. */
+  unitPrice: number
+  /** Descuento prorrateado a la línea (sale_details.discount_amount). */
+  discount: number
+  lineTotal: number
+}
+
+export type SaleDetailStatus = 'completed' | 'partially_refunded' | 'refunded' | 'cancelled'
+
+export interface SalesDetailTicket {
+  saleId: number
+  folio: string | null
+  completedAt: string
+  userId: number
+  userName: string
+  status: SaleDetailStatus
+  /** Métodos de pago no rechazados, sin repetir (cash, transfer). */
+  methods: Array<'cash' | 'transfer'>
+  cashPaid: number
+  transferPaid: number
+  subtotal: number
+  discountTotal: number
+  total: number
+  /** Devuelto de este ticket (todas las devoluciones registradas hasta hoy). */
+  refunded: number
+  lines: SalesDetailLine[]
+}
+
+export interface SalesDetailTotals {
+  /** Tickets vigentes (sin cancelados). */
+  ticketCount: number
+  lineCount: number
+  subtotal: number
+  discounts: number
+  /** Suma de totales de tickets vigentes. */
+  total: number
+  refunded: number
+  /** total − refunded. */
+  net: number
+  cancelledCount: number
+  cancelledTotal: number
+}
+
+export interface SalesDetailDto {
+  from: string
+  to: string
+  timezone: string
+  userId: number | null
+  userName: string | null
+  status: SaleDetailStatus | null
+  tickets: SalesDetailTicket[]
+  totals: SalesDetailTotals
+}
+
+export type InventoryStockStatus = 'ok' | 'low' | 'out'
+
+/** Bloque 4B · fila del reporte de inventario. Cantidades en unidad base; importes en centavos. */
+export interface InventoryReportRow {
+  productId: number
+  internalCode: string
+  productName: string
+  categoryId: number | null
+  categoryName: string | null
+  unitCode: string
+  factor: number
+  baseUnit: BaseUnit
+  /** Existencia vendible: lotes activos no caducados (DB-004). */
+  stock: number
+  minStock: number
+  status: InventoryStockStatus
+  salePrice: number
+  /** Σ qty_available × unit_cost ÷ factor de los lotes vigentes, redondeado una vez por producto. */
+  costValue: number
+  /** stock × precio de venta ÷ factor. */
+  saleValue: number
+  /** saleValue − costValue. */
+  margin: number
+  /** Unidades en lotes vigentes que caducan entre hoy y hoy + N días. */
+  expiringQty: number
+  expiringBatches: number
+  /** Unidades en lotes ya caducados pendientes de merma: nunca se suman al stock vendible. */
+  expiredQty: number
+  expiredBatches: number
+  expiredCostValue: number
+}
+
+export interface InventoryReportDto {
+  today: string
+  expiryDays: number
+  categoryId: number | null
+  stockStatus: 'all' | 'low' | 'out'
+  rows: InventoryReportRow[]
+  kpis: {
+    activeSkus: number
+    costValue: number
+    saleValue: number
+    margin: number
+    lowStockCount: number
+    outOfStockCount: number
+    expiredBatches: number
+    expiringBatches: number
+    expiredCostValue: number
+  }
 }
 
 export interface AuditEntryDto {

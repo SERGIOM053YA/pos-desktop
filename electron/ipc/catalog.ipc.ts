@@ -55,7 +55,7 @@ export function catalogHandlers({ services, system }: IpcDeps): HandlerDef[] {
         const workbook = await productExport.build(c.userId!)
         const path = await system.saveExcelFile(workbook.suggestedName, workbook.buffer)
         if (path === null) return null
-        productExport.logExport(c.userId!, basename(path), workbook.rowCount, workbook.buffer.length)
+        productExport.logExport(c.userId!, win32.basename(path), workbook.rowCount, workbook.buffer.length)
         return path
       }
     }

@@ -108,6 +108,10 @@ export const CHANNEL_LICENSE_POLICY: Record<IpcChannel, LicensePolicy> = {
   [IPC.backups.restore]: 'read',
   [IPC.reports.sales]: 'read',
   [IPC.reports.saveCsv]: 'read',
+  // Bloque 4B: consultas y exportación a Excel (solo leen; el archivo se guarda fuera de la base).
+  [IPC.reports.salesDetail]: 'read',
+  [IPC.reports.inventory]: 'read',
+  [IPC.reports.exportExcel]: 'read',
   [IPC.audit.list]: 'read',
   [IPC.audit.filters]: 'read',
 

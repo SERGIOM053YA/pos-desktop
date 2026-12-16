@@ -144,10 +144,10 @@ function start(): void {
           const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
           return picked.canceled ? null : (picked.filePaths[0] ?? null)
         },
-        saveExcelFile: async (suggestedName, content) => {
+        saveExcelFile: async (suggestedName, content, extra) => {
           const options: SaveDialogOptions = {
-            title: 'Exportar catálogo a Excel',
-            defaultPath: join(app.getPath('documents'), safeFileName(suggestedName, '.xlsx', 'catalogo-productos')),
+            title: extra?.title ?? 'Exportar catálogo a Excel',
+            defaultPath: join(app.getPath('documents'), safeFileName(suggestedName, '.xlsx', extra?.fallbackName ?? 'catalogo-productos')),
             filters: [{ name: 'Libro de Excel', extensions: ['xlsx'] }]
           }
           const picked = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)

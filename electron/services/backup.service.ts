@@ -28,6 +28,8 @@ export async function sha256File(path: string): Promise<string> {
   // Bloque 4C: se espera a 'close' (no solo a 'end'): el descriptor ya se liberó cuando se devuelve el hash.
   // En Windows un descriptor aún abierto hace fallar con EPERM el renombrado o borrado que sigue.
   await new Promise<void>((resolvePromise, reject) => {
+    // Bloque 4B: se espera a «close» (no a «end») para que el descriptor ya esté cerrado al volver; en
+    // Windows un descriptor abierto hace fallar el renombrado o el borrado inmediato con EPERM.
     let failed = false
     createReadStream(path)
       .on('data', (chunk) => hash.update(chunk))

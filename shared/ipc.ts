@@ -7,7 +7,7 @@ import type { CancelSaleInput, RefundSaleInput } from './schemas/refund.schema'
 import type { BackupSourceInput, RestoreBackupInput } from './schemas/backup.schema'
 import type { CloudConfigInput, CloudDownloadInput, CloudUploadInput } from './schemas/cloud.schema'
 import type { ActivateLicenseInput } from './schemas/license.schema'
-import type { AuditQueryInput, SalesReportInput, SaveCsvInput } from './schemas/report.schema'
+import type { AuditQueryInput, InventoryReportInput, ReportExportInput, SalesDetailInput, SalesReportInput, SaveCsvInput } from './schemas/report.schema'
 import type { ProductCreateInput, ProductSearchInput, ProductUpdateInput } from './schemas/product.schema'
 import type { ChangePasswordInput, LoginInput, RecoverInput, SetupInput } from './schemas/auth.schema'
 import type { CreateUserInput, SetRolePermissionsInput, UpdateUserInput } from './schemas/user.schema'
@@ -15,6 +15,8 @@ import type {
   AuditFilterOptions,
   AuditPage,
   SalesReportDto,
+  SalesDetailDto,
+  InventoryReportDto,
   BackupDto,
   BackupInspection,
   BackupStatus,
@@ -143,7 +145,13 @@ export const IPC = {
     pickFile: 'backups:pick-file',
     restore: 'backups:restore'
   },
-  reports: { sales: 'reports:sales', saveCsv: 'reports:save-csv' },
+  reports: {
+    sales: 'reports:sales',
+    saveCsv: 'reports:save-csv',
+    salesDetail: 'reports:salesDetail',
+    inventory: 'reports:inventory',
+    exportExcel: 'reports:exportExcel'
+  },
   audit: { list: 'audit:list', filters: 'audit:filters' },
   // Bloque 4C: respaldo cifrado en la nube (WebDAV) y licencia Ed25519.
   cloud: {
@@ -269,6 +277,12 @@ export interface PosApi {
     sales(input: SalesReportInput): R<SalesReportDto>
     /** Abre «Guardar como»; devuelve la ruta guardada o null si se canceló. */
     saveCsv(input: SaveCsvInput): R<string | null>
+    /** Bloque 4B · tickets con líneas y pagos del periodo. */
+    salesDetail(input: SalesDetailInput): R<SalesDetailDto>
+    /** Bloque 4B · inventario valorizado (requiere inventory.view o reports.global). */
+    inventory(input?: InventoryReportInput): R<InventoryReportDto>
+    /** Bloque 4B · genera el .xlsx en Main y abre «Guardar como»; devuelve la ruta o null si se canceló. */
+    exportExcel(input: ReportExportInput): R<string | null>
   }
   audit: {
     list(input?: AuditQueryInput): R<AuditPage>
