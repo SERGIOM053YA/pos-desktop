@@ -4,15 +4,17 @@ import type { TicketPaperSize } from '@shared/types'
 import type { PageProps } from '@/app/Shell'
 import { useSession } from '@/app/session'
 import { Button } from '@/components/ui/button'
-import { Alert, Card, CardHeader, Field, Input, LoadingState, PageHeader, Select } from '@/components/ui/primitives'
+import { Alert, Badge, Card, CardHeader, Field, Input, LoadingState, PageHeader, Select } from '@/components/ui/primitives'
 import { api, call } from '@/lib/api'
 import { useAction, useLoad } from '@/lib/hooks'
+import { LICENSE_STATE_LABEL, LICENSE_TYPE_LABEL } from '@/lib/license'
 
 const parsePaper = (value: string): TicketPaperSize => (value === '58mm' || value === 'letter' ? value : '80mm')
 
 /** RF-016: datos del negocio, ticket, caducidades y seguridad de acceso. */
-export function SettingsPage(_props: PageProps) {
+export function SettingsPage({ navigate }: PageProps) {
   const settings = useLoad(() => call(api().settings.get()), [])
+  const license = useLoad(() => call(api().license.status()), [])
   const printers = useLoad(() => call(api().tickets.printers()), [])
   const [draft, setDraft] = useState<AppSettings | null>(null)
   const { busy, fields, message, run } = useAction()
@@ -50,6 +52,25 @@ export function SettingsPage(_props: PageProps) {
     <div className="max-w-3xl space-y-4">
       <PageHeader title="Configuración" description="Los cambios quedan registrados en la auditoría." actions={<Button onClick={save} disabled={busy}>Guardar cambios</Button>} />
       {message && <Alert>{message}</Alert>}
+      {license.data && (
+        <Card data-testid="settings-license">
+          <CardHeader
+            title="Licencia"
+            description={license.data.message}
+            actions={
+              <Button variant="outline" onClick={() => navigate('license')}>
+                Ver o activar licencia
+              </Button>
+            }
+          />
+          <div className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
+            <span className="font-medium">{LICENSE_TYPE_LABEL[license.data.type]}</span>
+            <Badge tone={license.data.writable ? (license.data.warning ? 'warning' : 'success') : 'danger'}>{LICENSE_STATE_LABEL[license.data.state]}</Badge>
+            <span className="text-muted-foreground">{license.data.daysLeft === null ? 'Sin vencimiento' : `${license.data.daysLeft} día(s) restantes`}</span>
+            <span className="font-mono text-xs text-muted-foreground">Equipo {license.data.machineId}</span>
+          </div>
+        </Card>
+      )}
       <Card>
         <CardHeader title="Datos del negocio" description="Aparecen en el ticket. El ticket no es comprobante fiscal; los precios incluyen IVA." />
         <div className="grid grid-cols-2 gap-4 p-5">

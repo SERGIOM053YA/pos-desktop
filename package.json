@@ -15,6 +15,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "db:generate": "drizzle-kit generate",
+    "license": "node --experimental-strip-types --disable-warning=ExperimentalWarning --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/license-cli.ts",
     "icon": "node scripts/make-icon.mjs",
     "dist": "electron-vite build && electron-builder --win --x64"
   },

@@ -2,7 +2,7 @@ import { resolve } from 'node:path'
 import { openDatabase, runMigrations, type DatabaseHandle } from '../../electron/database/connection'
 import { seedDatabase } from '../../electron/database/seed'
 import { FixedClock } from '../../electron/lib/time'
-import { createServices, type Services } from '../../electron/services'
+import { createServices, type ServiceExtras, type Services } from '../../electron/services'
 import { createArgon2Hasher } from '../../electron/services/password'
 import type { RoleKey } from '@shared/permissions'
 
@@ -24,7 +24,11 @@ export const SUPERADMIN = { username: 'dueno', fullName: 'Dueño de la tienda', 
 export const DEFAULT_PASSWORD = 'Temporal123'
 
 /** Base SQLite en memoria con las migraciones reales y la semilla técnica. */
-export function createTestDb(clock = new FixedClock('2026-12-09T18:00:00.000Z')): {
+export function createTestDb(
+  clock = new FixedClock('2026-12-09T18:00:00.000Z'),
+  /** Bloque 4C: entorno de licencia y nube de la prueba. */
+  extras: ServiceExtras = {}
+): {
   handle: DatabaseHandle
   clock: FixedClock
   services: Services
@@ -32,19 +36,20 @@ export function createTestDb(clock = new FixedClock('2026-12-09T18:00:00.000Z'))
   const handle = openDatabase(':memory:')
   runMigrations(handle, MIGRATIONS)
   seedDatabase(handle, clock.now().toISOString())
-  const services = createServices(handle, clock, fastHasher)
+  const services = createServices(handle, clock, fastHasher, undefined, null, extras)
   return { handle, clock, services }
 }
 
 /** Base lista con el Superadmin creado por el asistente inicial. */
-export async function createTestApp(): Promise<TestApp> {
-  const { handle, clock, services } = createTestDb()
+export async function createTestApp(extras: ServiceExtras = {}, clock?: FixedClock): Promise<TestApp> {
+  const { handle, clock: appClock, services } = createTestDb(clock, extras)
+  const clockRef = appClock
   await services.auth.createInitialSuperadmin(SUPERADMIN)
   const superadminId = services.ctx.repos.users.findByUsername(SUPERADMIN.username)!.id
   let counter = 0
   return {
     handle,
-    clock,
+    clock: clockRef,
     services,
     superadminId,
     async createUser(roleKey, username, password = DEFAULT_PASSWORD) {

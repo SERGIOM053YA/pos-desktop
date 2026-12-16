@@ -15,11 +15,13 @@
     "isolatedModules": true,
     "composite": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "paths": { "@shared/*": ["./shared/*"] }
   },
   "include": [
     "electron/**/*.ts",
     "shared/**/*.ts",
+    "tools/**/*.ts",
     "tests/**/*.ts",
     "electron.vite.config.mts",
     "vitest.config.mts",

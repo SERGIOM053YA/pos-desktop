@@ -6,6 +6,7 @@ import {
   DatabaseBackup,
   FileSearch,
   FolderTree,
+  BadgeCheck,
   KeyRound,
   Landmark,
   LayoutDashboard,
@@ -20,12 +21,13 @@ import {
   Wallet
 } from 'lucide-react'
 import { canSeeStockAlerts, type PermissionKey } from '@shared/permissions'
-import type { CashRegisterDto, LowStockSummary } from '@shared/types'
+import type { CashRegisterDto, LicenseStatus, LowStockSummary } from '@shared/types'
 import { AppLogo } from '@/components/AppLogo'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { Dialog } from '@/components/ui/dialog'
 import { LoadingState } from '@/components/ui/primitives'
-import { api, call } from '@/lib/api'
+import { api, call, onLicenseReadOnly } from '@/lib/api'
+import { licenseBanner } from '@/lib/license'
 import { cn, formatTime } from '@/lib/utils'
 import { ChangePasswordPage } from '@/pages/auth/ChangePasswordPage'
 import { CashPage } from '@/pages/cash/CashPage'
@@ -34,6 +36,7 @@ import { DashboardPage } from '@/pages/DashboardPage'
 import { PosPage } from '@/pages/pos/PosPage'
 import { SalesPage } from '@/pages/sales/SalesPage'
 import { CashStatusContext } from './cash-status'
+import { LicenseStatusContext } from './license-status'
 import { StockAlertsContext } from './stock-alerts'
 import { useSession } from './session'
 
@@ -53,7 +56,9 @@ const LAZY_LOADERS = {
   roles: () => import('@/pages/users/RolesPage').then((m) => ({ default: m.RolesPage })),
   settings: () => import('@/pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
   backups: () => import('@/pages/backups/BackupsPage').then((m) => ({ default: m.BackupsPage })),
-  audit: () => import('@/pages/audit/AuditPage').then((m) => ({ default: m.AuditPage }))
+  audit: () => import('@/pages/audit/AuditPage').then((m) => ({ default: m.AuditPage })),
+  // Bloque 4C: pantalla de licencia bajo demanda (no infla el bundle inicial del POS).
+  license: () => import('@/pages/license/LicensePage').then((m) => ({ default: m.LicensePage }))
 } satisfies Record<string, () => PageModule>
 type LazyPageId = keyof typeof LAZY_LOADERS
 
@@ -77,7 +82,7 @@ export type PageId =
   | 'sales'
   | 'cash'
   | 'transfers'
-  | 'products' | 'categories' | 'inventory' | 'receipt' | 'users' | 'roles' | 'settings' | 'backups' | 'reports' | 'audit'
+  | 'products' | 'categories' | 'inventory' | 'receipt' | 'users' | 'roles' | 'settings' | 'backups' | 'reports' | 'audit' | 'license'
 
 /** Bloque 4A: destino dentro de una pantalla (p. ej. Inventario directo en la vista de stock bajo). */
 export interface PageIntent {
@@ -126,8 +131,13 @@ const NAV: NavItem[] = [
   { id: 'roles', label: 'Roles y permisos', group: 'admin', icon: ShieldCheck, anyOf: ['roles.manage'] },
   { id: 'settings', label: 'Configuración', group: 'admin', icon: Settings, anyOf: ['settings.manage'] },
   { id: 'backups', label: 'Respaldos', group: 'admin', icon: DatabaseBackup, anyOf: ['backups.create', 'backups.restore'] },
-  { id: 'audit', label: 'Auditoría', group: 'admin', icon: FileSearch, anyOf: ['audit.view'] }
+  { id: 'audit', label: 'Auditoría', group: 'admin', icon: FileSearch, anyOf: ['audit.view'] },
+  // Bloque 4C: estado, huella y activación. Activar exige settings.manage (lo valida Main).
+  { id: 'license', label: 'Licencia', group: 'admin', icon: BadgeCheck, anyOf: ['settings.manage'] }
 ]
+
+/** Bloque 4C: la licencia se vuelve a consultar cada 10 minutos (el vencimiento llega con la app abierta). */
+const LICENSE_REFRESH_MS = 10 * 60_000
 
 /** Bloque 4A: además de los avisos de las pantallas, el contador de stock bajo se refresca cada minuto. */
 const STOCK_REFRESH_MS = 60_000
@@ -236,6 +246,31 @@ export function Shell() {
   }, [canStock, refreshStock])
   const stockApi = useMemo(() => ({ refresh: () => void refreshStock() }), [refreshStock])
 
+  // Bloque 4C: estado de la licencia para el aviso discreto de la barra superior.
+  const [license, setLicense] = useState<LicenseStatus | null>(null)
+  const licenseSeq = useRef(0)
+  const refreshLicense = useCallback(async () => {
+    const id = ++licenseSeq.current
+    try {
+      const status = await call(api().license.status())
+      if (id === licenseSeq.current) setLicense(status ?? null)
+    } catch {
+      // Sin respuesta no se muestra aviso; Main sigue aplicando el modo solo lectura.
+    }
+  }, [])
+  useEffect(() => {
+    void refreshLicense()
+    const t = window.setInterval(() => void refreshLicense(), LICENSE_REFRESH_MS)
+    // Si Main rechaza una escritura por licencia, el aviso se actualiza al momento.
+    const off = onLicenseReadOnly(() => void refreshLicense())
+    return () => {
+      window.clearInterval(t)
+      off()
+    }
+  }, [refreshLicense])
+  const licenseApi = useMemo(() => ({ refresh: () => void refreshLicense() }), [refreshLicense])
+  const banner = licenseBanner(license)
+
   // Con poca altura el menú se desplaza: la opción activa siempre queda a la vista.
   const navRef = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -329,17 +364,40 @@ export function Shell() {
             <CashIndicator cash={cash} onOpen={canOpenCash ? () => setPage('cash') : undefined} />
           </div>
         </header>
+        {banner && (
+          <div
+            role={banner.tone === 'danger' ? 'alert' : 'status'}
+            data-testid="license-banner"
+            data-tone={banner.tone}
+            className={cn(
+              'flex shrink-0 items-center justify-between gap-3 border-b px-4 py-1.5 text-sm xl:px-6',
+              banner.tone === 'danger' ? 'border-destructive/30 bg-destructive-soft text-destructive-strong' : 'border-warning/30 bg-warning-soft text-warning-strong'
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="size-4 shrink-0" aria-hidden />
+              <span className="truncate">{banner.text}</span>
+            </span>
+            {current.id !== 'license' && items.some((n) => n.id === 'license') && (
+              <button type="button" onClick={() => setPage('license')} className="shrink-0 rounded px-2 py-0.5 font-semibold underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {banner.action}
+              </button>
+            )}
+          </div>
+        )}
         <main className="min-h-0 flex-1 overflow-y-auto p-4 xl:p-6">
-          <CashStatusContext.Provider value={cashApi}>
-            <StockAlertsContext.Provider value={stockApi}>
-              {/* FE-001: un fallo en una pantalla (o al cargar su chunk) no tumba el menú; cambiar de pantalla monta un límite nuevo. */}
-              <ErrorBoundary key={`${current.id}:${attempt}:${intent.seq}`} area={current.label} onReset={retryPage}>
-                <Suspense fallback={<LoadingState label={`Cargando ${current.label}…`} />}>
-                  <Page navigate={setPage} intent={intent.value} />
-                </Suspense>
-              </ErrorBoundary>
-            </StockAlertsContext.Provider>
-          </CashStatusContext.Provider>
+          <LicenseStatusContext.Provider value={licenseApi}>
+            <CashStatusContext.Provider value={cashApi}>
+              <StockAlertsContext.Provider value={stockApi}>
+                {/* FE-001: un fallo en una pantalla (o al cargar su chunk) no tumba el menú; cambiar de pantalla monta un límite nuevo. */}
+                <ErrorBoundary key={`${current.id}:${attempt}:${intent.seq}`} area={current.label} onReset={retryPage}>
+                  <Suspense fallback={<LoadingState label={`Cargando ${current.label}…`} />}>
+                    <Page navigate={setPage} intent={intent.value} />
+                  </Suspense>
+                </ErrorBoundary>
+              </StockAlertsContext.Provider>
+            </CashStatusContext.Provider>
+          </LicenseStatusContext.Provider>
         </main>
       </div>
       <Dialog open={changingPassword} onOpenChange={setChangingPassword} title="Cambiar contraseña">

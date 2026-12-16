@@ -1,7 +1,10 @@
-import { basename } from 'node:path'
+import { win32 } from 'node:path'
 import { IPC } from '@shared/ipc'
 import { AppError } from '../services/errors'
 import type { HandlerDef, IpcDeps } from './handler'
+
+/** Nombre del archivo con separadores de Windows o POSIX (el diálogo devuelve rutas de Windows). */
+const basename = (path: string) => win32.basename(path)
 
 /** Reportes (RF-012), auditoría (RF-013) y exportación a CSV. */
 export function reportHandlers({ services, system }: IpcDeps): HandlerDef[] {

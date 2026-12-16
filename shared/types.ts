@@ -427,7 +427,10 @@ export interface PrinterDto {
 // ---------------------------------------------------------------------------
 // Respaldos (Sprint 3, RF-014)
 
-export type BackupTrigger = 'manual' | 'on_exit' | 'pre_restore'
+export type BackupTrigger = 'manual' | 'on_exit' | 'pre_restore' | 'cash_close'
+
+/** Bloque 4C: estado de la copia cifrada en la nube. null = solo local. */
+export type BackupCloudStatus = 'pending' | 'uploaded' | 'error'
 
 export interface BackupDto {
   id: number
@@ -442,6 +445,10 @@ export interface BackupDto {
   createdAt: string
   /** false si la retención ya borró el archivo o alguien lo movió. */
   exists: boolean
+  /** Bloque 4C: estado en la nube (WebDAV). Ausente o null = solo local. */
+  cloudStatus?: BackupCloudStatus | null
+  cloudUploadedAt?: string | null
+  cloudError?: string | null
 }
 
 /** Revisión de un archivo de respaldo antes de restaurarlo. */
@@ -572,4 +579,86 @@ export interface AuditPage {
 export interface AuditFilterOptions {
   users: Array<{ id: number; name: string }>
   modules: string[]
+}
+
+// ---------------------------------------------------------------------------
+// Bloque 4C: respaldo cifrado en la nube (WebDAV)
+
+/** Configuración visible de la nube. Nunca incluye la contraseña ni la frase de cifrado. */
+export interface CloudBackupStatus {
+  /** El sistema puede cifrar credenciales (safeStorage / DPAPI). Sin esto no se guarda nada. */
+  secureStorageAvailable: boolean
+  configured: boolean
+  /** URL base WebDAV (sin credenciales). */
+  url: string | null
+  username: string | null
+  hasPassword: boolean
+  hasPassphrase: boolean
+  autoUpload: boolean
+  /** Respaldos a conservar en la nube; 0 = no borrar nada remoto. */
+  remoteRetention: number
+  /** Permite servidores en la red local (IP privada). Por omisión no. */
+  allowPrivateNetwork: boolean
+  /** Hay una subida en curso. */
+  uploading: boolean
+  lastUpload: { at: string; ok: boolean; message: string } | null
+}
+
+export interface CloudTestResult {
+  ok: true
+  remoteFolder: string
+  message: string
+}
+
+export interface CloudUploadResult {
+  backup: BackupDto
+  remotePath: string
+  encryptedBytes: number
+  /** Respaldos antiguos borrados en la nube por la retención. */
+  pruned: string[]
+}
+
+export interface CloudRemoteFile {
+  name: string
+  sizeBytes: number | null
+  modifiedAt: string | null
+}
+
+export interface CloudDownloadResult {
+  /** Archivo .sqlite descifrado y aprobado para verificar/restaurar con backups:inspect / backups:restore. */
+  filePath: string
+  fileName: string
+}
+
+// ---------------------------------------------------------------------------
+// Bloque 4C: licenciamiento Ed25519
+
+export type LicenseType = 'trial' | 'owner_permanent' | 'monthly' | 'annual'
+
+/**
+ * - active: vigente.
+ * - grace: venció hace menos de 5 días (solo mensual/anual): todo funciona con aviso.
+ * - read_only: venció la prueba o pasó la gracia: solo consulta, reportes y respaldos.
+ * - clock_tampered: la fecha del equipo retrocedió más de 1 hora: solo lectura hasta corregirla.
+ */
+export type LicenseState = 'active' | 'grace' | 'read_only' | 'clock_tampered'
+
+export interface LicenseStatus {
+  type: LicenseType
+  state: LicenseState
+  /** Escrituras operativas permitidas (ventas, caja, catálogo, inventario, usuarios). */
+  writable: boolean
+  machineId: string
+  customer: string | null
+  licenseId: string | null
+  issuedAt: string | null
+  /** null = sin vencimiento (Permanente). */
+  expiresAt: string | null
+  /** Fin del periodo de gracia (solo mensual/anual). */
+  graceEndsAt: string | null
+  /** Días completos restantes hasta el vencimiento (o hasta el fin de la gracia, si ya venció). null = permanente. */
+  daysLeft: number | null
+  /** Mostrar aviso preventivo (≤ 7 días, gracia, solo lectura o reloj alterado). */
+  warning: boolean
+  message: string
 }

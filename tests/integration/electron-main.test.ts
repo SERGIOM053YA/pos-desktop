@@ -6,6 +6,7 @@ import { openDatabase, runMigrations } from '../../electron/database/connection'
 import { seedDatabase } from '../../electron/database/seed'
 import { FixedClock } from '../../electron/lib/time'
 import { createServices } from '../../electron/services'
+import { CloudConfigStore, safeStorageSecretStore, type SafeStorageLike } from '../../electron/services/cloud-config'
 import { fastHasher, MIGRATIONS, SUPERADMIN } from '../helpers/test-app'
 import { makeTempDir, openFilesUnder, removeTempDir, withFsRetries } from '../helpers/temp-dir'
 
@@ -22,7 +23,7 @@ interface FakeWindow {
   onPrint: ((cb: (success: boolean, reason: string) => void) => void) | null
 }
 
-function fakeElectron(userData: string) {
+function fakeElectron(userData: string, safe: SafeStorageLike | null = null) {
   const calls = {
     quit: 0,
     exits: [] as number[],
@@ -34,7 +35,7 @@ function fakeElectron(userData: string) {
     // Bloque 4A: protocolo pos-media y filtro de peticiones.
     schemes: [] as Array<{ scheme: string; privileges: Record<string, boolean> }>,
     protocols: new Map<string, (request: Request) => Promise<Response>>(),
-    beforeRequest: null as null | ((details: { url: string }, cb: (r: { cancel: boolean }) => void) => void)
+    beforeRequest: null as null | ((details: { url: string; webContentsId?: number }, cb: (r: { cancel: boolean }) => void) => void)
   }
   let printBehavior: FakeWindow['onPrint'] = null
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
@@ -94,6 +95,16 @@ function fakeElectron(userData: string) {
     protocol: {
       registerSchemesAsPrivileged: (schemes: typeof calls.schemes) => calls.schemes.push(...schemes),
       handle: (scheme: string, handler: (request: Request) => Promise<Response>) => calls.protocols.set(scheme, handler)
+    },
+    // Bloque 4C: almacén seguro de credenciales (aquí no disponible, como en un Linux sin llavero).
+    safeStorage: safe ?? {
+      isEncryptionAvailable: () => false,
+      encryptString: () => {
+        throw new Error('no disponible')
+      },
+      decryptString: () => {
+        throw new Error('no disponible')
+      }
     },
     session: {
       defaultSession: {
@@ -432,5 +443,76 @@ describe('BE-002 en electron/printing/ticket-printer.ts', () => {
   it('list() sin ventana principal devuelve []', async () => {
     const { printer } = await printerWith(null)
     await expect(printer.list()).resolves.toEqual([])
+  })
+})
+
+describe('Bloque 4C en electron/main.ts', () => {
+  /** safeStorage simulado: reversible pero no texto plano (como DPAPI para el mismo usuario). */
+  const fakeSafe: SafeStorageLike = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain) => Buffer.from(Buffer.from(plain, 'utf8').map((b) => b ^ 0x5a)),
+    decryptString: (data) => Buffer.from(data.map((b) => b ^ 0x5a)).toString('utf8')
+  }
+
+  it('el filtro de red abre solo el origen HTTPS exacto del WebDAV y solo para Main; licencia y huella en userData', async () => {
+    new CloudConfigStore(join(dir, 'cloud-backup.bin'), safeStorageSecretStore(fakeSafe)).save({
+      url: 'https://nube.ejemplo.mx/remote.php/dav/files/tienda/',
+      username: 'tienda',
+      password: 'secreto-app',
+      passphrase: 'frase secreta larga',
+      autoUpload: false,
+      remoteRetention: 10,
+      allowPrivateNetwork: false
+    })
+    expect(readFileSync(join(dir, 'cloud-backup.bin')).includes(Buffer.from('secreto-app'))).toBe(false)
+    const fake = fakeElectron(dir, fakeSafe)
+    mockElectron(fake)
+    await import('../../electron/main')
+    await flush()
+    expect(fake.calls.errorBoxes).toEqual([])
+    expect(fake.calls.handled).toHaveLength(channelCount)
+    expect(fake.calls.handled).toEqual(expect.arrayContaining([IPC.license.status, IPC.license.activate, IPC.cloud.upload]))
+    const decide = (url: string, webContentsId?: number) => {
+      let cancel: boolean | null = null
+      fake.calls.beforeRequest!({ url, webContentsId }, (r) => (cancel = r.cancel))
+      return cancel
+    }
+    expect(decide('https://nube.ejemplo.mx/remote.php/dav/files/tienda/x')).toBe(false)
+    expect(decide('https://nube.ejemplo.mx/remote.php/dav/files/tienda/x', 1)).toBe(true)
+    expect(decide('http://nube.ejemplo.mx/remote.php/dav/files/tienda/x')).toBe(true)
+    expect(decide('https://otro.ejemplo.mx/')).toBe(true)
+    expect(decide('https://nube.ejemplo.mx.evil.com/')).toBe(true)
+    // Licencia: estado de prueba creado y copiado a userData; huella persistida si no hay una del sistema.
+    expect(existsSync(join(dir, 'license-state.json'))).toBe(true)
+    const mirror = JSON.parse(readFileSync(join(dir, 'license-state.json'), 'utf8')) as { machineId: string }
+    expect(mirror.machineId).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){4}$/)
+  })
+
+  it('al salir con subida automática y servidor inalcanzable, igual respalda localmente y cierra', async () => {
+    const file = join(dir, 'pos_database.sqlite')
+    const h = openDatabase(file)
+    runMigrations(h, MIGRATIONS)
+    seedDatabase(h, '2026-12-09T18:00:00.000Z')
+    await createServices(h, new FixedClock('2026-12-09T18:00:00.000Z'), fastHasher).auth.createInitialSuperadmin(SUPERADMIN)
+    h.close()
+    new CloudConfigStore(join(dir, 'cloud-backup.bin'), safeStorageSecretStore(fakeSafe)).save({
+      url: 'https://127.0.0.1:9/dav/',
+      username: 'tienda',
+      password: 'secreto-app',
+      passphrase: 'frase secreta larga',
+      autoUpload: true,
+      remoteRetention: 10,
+      allowPrivateNetwork: true
+    })
+    const fake = fakeElectron(dir, fakeSafe)
+    mockElectron(fake)
+    await import('../../electron/main')
+    await flush()
+    fake.quitWith({ preventDefault: () => {} })
+    for (let i = 0; i < 200 && fake.calls.quit === 0; i++) await flush()
+    expect(fake.calls.quit).toBe(1)
+    expect(fake.calls.exits).toEqual([])
+    expect(readdirSync(join(dir, 'POS Desktop', 'Respaldos')).filter((f) => f.endsWith('-on_exit.sqlite'))).toHaveLength(1)
+    expect(openFilesUnder(dir)).toEqual([])
   })
 })

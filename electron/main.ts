@@ -1,8 +1,19 @@
 import { join } from 'node:path'
 import { writeFileSync } from 'node:fs'
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session as electronSession, type OpenDialogOptions, type SaveDialogOptions } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  protocol,
+  safeStorage,
+  session as electronSession,
+  type OpenDialogOptions,
+  type SaveDialogOptions
+} from 'electron'
 import { safeFileName } from '@shared/file-name'
-import { MEDIA_PRODUCT_HOST, MEDIA_SCHEME } from '@shared/product-image'
+import { MEDIA_SCHEME } from '@shared/product-image'
 import { openDatabase, runMigrations, schemaVersion, type DatabaseHandle } from './database/connection'
 import { seedDatabase } from './database/seed'
 import { bootstrap } from './bootstrap'
@@ -12,9 +23,13 @@ import { createTicketPrinter } from './printing/ticket-printer'
 import { systemClock } from './lib/time'
 import { createServices, type Services } from './services'
 import type { SystemActions } from './ipc/handler'
+import { CloudConfigStore, safeStorageSecretStore } from './services/cloud-config'
 import { runExitBackup } from './services/exit-backup'
 import { writeExportFile } from './services/export-file'
+import { LICENSE_PUBLIC_KEY_PEM } from './services/license-public-key'
+import { resolveMachineId } from './services/machine-id'
 import { createMediaHandler, MEDIA_SCHEME_PRIVILEGES } from './services/media-protocol'
+import { isRequestAllowed } from './services/network-policy'
 import { createArgon2Hasher } from './services/password'
 import { ProductImageStore } from './services/product-image.service'
 import { SessionManager } from './session'
@@ -73,15 +88,29 @@ function start(): void {
       app.quit()
     },
     launch: (handle) => {
-      const productImagesDir = join(app.getPath('userData'), 'product-images')
+      const userData = app.getPath('userData')
+      const productImagesDir = join(userData, 'product-images')
+      // Bloque 4C: huella del equipo, licencia (llave pública embebida, copia del estado en userData) y nube
+      // (credenciales cifradas con safeStorage/DPAPI en userData, nunca en la base).
+      const { machineId } = resolveMachineId(join(userData, 'machine-id'))
       const services = createServices(
         handle,
         systemClock,
         createArgon2Hasher(),
         { dbFile, defaultDirectory: join(app.getPath('documents'), 'POS Desktop', 'Respaldos') },
-        { productImagesDir }
+        { productImagesDir },
+        {
+          license: { machineId, publicKeyPem: LICENSE_PUBLIC_KEY_PEM, mirrorFile: join(userData, 'license-state.json') },
+          cloud: {
+            store: new CloudConfigStore(join(userData, 'cloud-backup.bin'), safeStorageSecretStore(safeStorage)),
+            workDir: join(userData, 'cloud-work'),
+            machineId,
+            logger
+          }
+        }
       )
       appServices = services
+      services.license.initialize()
       const session = new SessionManager(systemClock, () => services.settings.get('auth.idle_timeout_minutes'))
       appSession = session
       const printer = createTicketPrinter(() => mainWindow?.webContents ?? null)
@@ -147,7 +176,7 @@ function start(): void {
       } catch (error) {
         logger.error('No se pudieron limpiar imágenes huérfanas', error)
       }
-      hardenSessions()
+      hardenSessions(() => services.cloud.allowedOrigin())
       if (!isDev) Menu.setApplicationMenu(null)
       createWindow()
     }
@@ -155,23 +184,21 @@ function start(): void {
 }
 
 /** Seguridad de Electron (sección 2.3). */
-function hardenSessions(): void {
+function hardenSessions(cloudOrigin: () => string | null): void {
   const ses = electronSession.defaultSession
   // Sin cámara, micrófono, notificaciones, geolocalización, etc.
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   ses.setPermissionCheckHandler(() => false)
-  // Sin Internet: se bloquea cualquier petición que no sea local.
+  // Sin Internet: solo recursos locales. Bloque 4C: el único origen remoto es el HTTPS exacto del WebDAV
+  // configurado y solo para el Main Process (network-policy.ts); la ventana nunca llega a él.
   ses.webRequest.onBeforeRequest((details, callback) => {
-    const url = details.url
-    const allowed =
-      url.startsWith('file://') ||
-      url.startsWith('devtools://') ||
-      url.startsWith('data:') ||
-      url.startsWith('blob:') ||
-      // Bloque 4A: solo imágenes de producto del protocolo propio (el manejador valida cada nombre).
-      url.startsWith(`${MEDIA_SCHEME}://${MEDIA_PRODUCT_HOST}/`) ||
-      (isDev && (url.startsWith('http://localhost') || url.startsWith('ws://localhost') || url.startsWith('http://127.0.0.1') || url.startsWith('ws://127.0.0.1')))
-    callback({ cancel: !allowed })
+    let origin: string | null = null
+    try {
+      origin = cloudOrigin()
+    } catch {
+      origin = null
+    }
+    callback({ cancel: !isRequestAllowed(details, { isDev, cloudOrigin: origin }) })
   })
 }
 
@@ -257,7 +284,10 @@ app.on('before-quit', (event?: { preventDefault(): void }) => {
   }
   event.preventDefault()
   exitBackupDone = true
-  void runExitBackup(services.backups, appSession?.peek() ?? null, EXIT_BACKUP_TIMEOUT_MS, logger).then((outcome) => {
+  const userId = appSession?.peek() ?? null
+  // Bloque 4C: la subida a la nube (si está activa) comparte el mismo límite de tiempo y se cancela al agotarse.
+  const upload = (backup: Parameters<typeof services.cloud.uploadOnExit>[0], signal: AbortSignal) => services.cloud.uploadOnExit(backup, userId, signal)
+  void runExitBackup(services.backups, userId, EXIT_BACKUP_TIMEOUT_MS, logger, upload).then((outcome) => {
     if (outcome === 'timeout') {
       // BE-S3-002: sqlite.backup() sigue corriendo sobre esta conexión; cerrarla ahora la dejaría a medias.
       // Se termina el proceso sin cerrar: SQLite recupera el WAL al siguiente arranque y el `.partial`

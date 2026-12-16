@@ -5,6 +5,8 @@ import type { CashMovementInput, CloseRegisterInput, OpenRegisterInput } from '.
 import type { CollectBalanceInput, CompleteSaleInput, HoldSaleInput, VerifyTransferInput } from './schemas/sale.schema'
 import type { CancelSaleInput, RefundSaleInput } from './schemas/refund.schema'
 import type { BackupSourceInput, RestoreBackupInput } from './schemas/backup.schema'
+import type { CloudConfigInput, CloudDownloadInput, CloudUploadInput } from './schemas/cloud.schema'
+import type { ActivateLicenseInput } from './schemas/license.schema'
 import type { AuditQueryInput, SalesReportInput, SaveCsvInput } from './schemas/report.schema'
 import type { ProductCreateInput, ProductSearchInput, ProductUpdateInput } from './schemas/product.schema'
 import type { ChangePasswordInput, LoginInput, RecoverInput, SetupInput } from './schemas/auth.schema'
@@ -16,6 +18,12 @@ import type {
   BackupDto,
   BackupInspection,
   BackupStatus,
+  CloudBackupStatus,
+  CloudDownloadResult,
+  CloudRemoteFile,
+  CloudTestResult,
+  CloudUploadResult,
+  LicenseStatus,
   RestoreResult,
   BatchDto,
   CashMovementDto,
@@ -136,8 +144,22 @@ export const IPC = {
     restore: 'backups:restore'
   },
   reports: { sales: 'reports:sales', saveCsv: 'reports:save-csv' },
-  audit: { list: 'audit:list', filters: 'audit:filters' }
+  audit: { list: 'audit:list', filters: 'audit:filters' },
+  // Bloque 4C: respaldo cifrado en la nube (WebDAV) y licencia Ed25519.
+  cloud: {
+    status: 'cloud:status',
+    configure: 'cloud:configure',
+    clear: 'cloud:clear',
+    test: 'cloud:test',
+    upload: 'cloud:upload',
+    listRemote: 'cloud:list-remote',
+    download: 'cloud:download'
+  },
+  license: { status: 'license:status', activate: 'license:activate' }
 } as const
+
+/** Todos los canales IPC (cadena literal). */
+export type IpcChannel = { [G in keyof typeof IPC]: (typeof IPC)[G][keyof (typeof IPC)[G]] }[keyof typeof IPC]
 
 type R<T> = Promise<Result<T>>
 
@@ -251,5 +273,20 @@ export interface PosApi {
   audit: {
     list(input?: AuditQueryInput): R<AuditPage>
     filters(): R<AuditFilterOptions>
+  }
+  cloud: {
+    status(): R<CloudBackupStatus>
+    configure(input: CloudConfigInput): R<CloudBackupStatus>
+    clear(): R<CloudBackupStatus>
+    test(): R<CloudTestResult>
+    /** Sin backupId crea un respaldo manual y lo sube. */
+    upload(input?: CloudUploadInput): R<CloudUploadResult>
+    listRemote(): R<CloudRemoteFile[]>
+    /** Descarga, descifra y aprueba el archivo para verificar/restaurar con backups:inspect/restore. */
+    download(input: CloudDownloadInput): R<CloudDownloadResult>
+  }
+  license: {
+    status(): R<LicenseStatus>
+    activate(input: ActivateLicenseInput): R<LicenseStatus>
   }
 }

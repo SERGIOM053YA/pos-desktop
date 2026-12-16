@@ -11,7 +11,16 @@ export function salesHandlers({ services, printer, logger }: IpcDeps): HandlerDe
     { channel: IPC.cash.open, access: 'session', run: (c, i) => cash.open(c.userId!, i) },
     { channel: IPC.cash.movement, access: 'session', run: (c, i) => cash.addMovement(c.userId!, i) },
     { channel: IPC.cash.summary, access: 'session', run: (c, i) => cash.summary(c.userId!, i) },
-    { channel: IPC.cash.close, access: 'session', run: (c, i) => cash.close(c.userId!, i) },
+    {
+      channel: IPC.cash.close,
+      access: 'session',
+      run: (c, i) => {
+        const summary = cash.close(c.userId!, i)
+        // Bloque 4C: respaldo y subida a la nube en segundo plano; el corte no espera a la red.
+        services.cloud.afterCashClose(c.userId!)
+        return summary
+      }
+    },
     { channel: IPC.cash.list, access: 'session', run: (c, i) => cash.list(c.userId!, i) },
 
     { channel: IPC.sales.complete, access: 'session', run: (c, i) => sales.complete(c.userId!, i) },

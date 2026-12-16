@@ -22,6 +22,10 @@ export const ERROR_CODES = [
   'AUTHORIZATION_REQUIRED',
   'PRINT_FAILED',
   'BACKUP_FAILED',
+  // Bloque 4C
+  'LICENSE_READ_ONLY',
+  'LICENSE_INVALID',
+  'CLOUD_FAILED',
   'INTERNAL'
 ] as const
 

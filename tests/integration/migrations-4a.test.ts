@@ -61,7 +61,8 @@ describe('migraciones', () => {
 
       runMigrations(h, MIGRATIONS)
       expect(schemaVersion(h.sqlite)).not.toBe(versionBefore)
-      expect(schemaVersion(h.sqlite)).toBe(String(journal().entries[2]!.when))
+      // Bloque 4C: la versión es la de la última migración del diario (ya no necesariamente la 0002).
+      expect(schemaVersion(h.sqlite)).toBe(String(journal().entries.at(-1)!.when))
       expect(h.sqlite.prepare("SELECT name, sale_price AS price, image_path AS image FROM products").all()).toEqual([
         { name: 'Jabón', price: 2500, image: null }
       ])

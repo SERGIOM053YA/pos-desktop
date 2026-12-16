@@ -25,11 +25,19 @@ const POS_TABLES = ['__drizzle_migrations', 'users', 'sales', 'backups', 'audit_
 
 export async function sha256File(path: string): Promise<string> {
   const hash = createHash('sha256')
+  // Bloque 4C: se espera a 'close' (no solo a 'end'): el descriptor ya se liberó cuando se devuelve el hash.
+  // En Windows un descriptor aún abierto hace fallar con EPERM el renombrado o borrado que sigue.
   await new Promise<void>((resolvePromise, reject) => {
+    let failed = false
     createReadStream(path)
       .on('data', (chunk) => hash.update(chunk))
-      .on('end', () => resolvePromise())
-      .on('error', reject)
+      .on('error', (error) => {
+        failed = true
+        reject(error)
+      })
+      .on('close', () => {
+        if (!failed) resolvePromise()
+      })
   })
   return hash.digest('hex')
 }
@@ -169,8 +177,16 @@ export class BackupService {
       integrityOk: row.integrityOk,
       userName: row.userName,
       createdAt: row.createdAt,
-      exists: existsSync(row.filePath)
+      exists: existsSync(row.filePath),
+      cloudStatus: row.cloudStatus ?? null,
+      cloudUploadedAt: row.cloudUploadedAt ?? null,
+      cloudError: row.cloudError ?? null
     }
+  }
+
+  /** Bloque 4C: respaldo del historial por id (uso interno de Main; sin permiso). */
+  getInternal(id: number): BackupDto {
+    return this.dtoById(id)
   }
 
   private dtoById(id: number): BackupDto {
@@ -215,6 +231,12 @@ export class BackupService {
   async createOnExit(userId: number | null): Promise<BackupDto | null> {
     if (!this.wantsExitBackup()) return null
     return this.create('on_exit', userId)
+  }
+
+  /** Bloque 4C: respaldo automático al cerrar caja (solo si la subida automática a la nube está activa). */
+  async createOnCashClose(userId: number | null): Promise<BackupDto | null> {
+    if (this.restored) return null
+    return this.create('cash_close', userId)
   }
 
   private async create(trigger: BackupTrigger, userId: number | null): Promise<BackupDto> {
