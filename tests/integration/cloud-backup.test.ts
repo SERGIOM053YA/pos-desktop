@@ -64,9 +64,19 @@ class MockDav {
   mode: Mode = 'ok'
   modeFor: Partial<Record<string, Mode>> = {}
   redirectTo = ''
+  expectSeen = 0
+  ignoreExpect = false
 
   async start(): Promise<string> {
     this.server = http.createServer((req, res) => void this.handle(req, res))
+    // Como Apache/Nextcloud: ante «Expect: 100-continue» decide con los encabezados. Si va a rechazar,
+    // responde sin pedir el cuerpo; si no, envía 100 Continue (o, con ignoreExpect, nunca lo envía).
+    this.server.on('checkContinue', (req, res) => {
+      this.expectSeen++
+      const mode = this.modeFor[req.method ?? ''] ?? this.mode
+      if (mode === 'ok' && !this.ignoreExpect) res.writeContinue()
+      void this.handle(req, res)
+    })
     await new Promise<void>((r) => this.server.listen(0, '127.0.0.1', r))
     return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}/remote.php/dav/files/tienda/`
   }
@@ -754,5 +764,21 @@ describe('Ronda 3 (N-02, N-06)', () => {
     expect(a.services.cloud.allowedOrigin()).toBe('https://otra.ejemplo.mx')
     await ok(IPC.cloud.clear)
     expect(a.services.cloud.allowedOrigin()).toBeNull()
+  })
+})
+
+describe('Windows: PUT con Expect: 100-continue', () => {
+  it('un rechazo llega antes de enviar el cuerpo; un servidor que ignora Expect recibe el cuerpo tras la espera', async () => {
+    const { ok, call } = await boot()
+    await ok(IPC.cloud.configure, config())
+    dav.modeFor = { PUT: '507' }
+    expect(await call(IPC.cloud.upload)).toMatchObject({ ok: false, message: expect.stringContaining('(507)') })
+    expect(dav.expectSeen).toBe(1)
+    dav.modeFor = {}
+    dav.ignoreExpect = true
+    const started = Date.now()
+    expect(await ok<CloudUploadResult>(IPC.cloud.upload)).toMatchObject({ backup: { cloudStatus: 'uploaded' } })
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900)
+    expect(dav.expectSeen).toBe(2)
   })
 })

@@ -194,7 +194,8 @@ describe('Ronda 2: clock_reset, llave privada con frase y guardia del instalador
   it('npm run dist se niega a empaquetar la llave pública de ejemplo (salvo bandera explícita)', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
     expect(pkg.scripts['dist']!.startsWith('node scripts/check-license-key.mjs && ')).toBe(true)
-    const source = readFileSync(join(ROOT, 'electron/services/license-public-key.ts'), 'utf8')
+    // En Windows git puede descargar con CRLF (core.autocrlf): la guardia y la comparación lo toleran.
+    const source = readFileSync(join(ROOT, 'electron/services/license-public-key.ts'), 'utf8').replace(/\r\n/g, '\n')
     expect(source).toContain(LICENSE_PUBLIC_KEY_PEM.trim())
     expect(PLACEHOLDER_KEY_FINGERPRINT).toMatch(/^[0-9a-f]{64}$/)
     expect(checkLicenseKeySource(source, {})).toMatchObject({ ok: false, message: expect.stringContaining('EJEMPLO') })
@@ -204,6 +205,7 @@ describe('Ronda 2: clock_reset, llave privada con frase y guardia del instalador
     const k = io()
     expect(runCli(['keygen', '--out', join(dir, 'propia'), '--embed', join(dir, 'license-public-key.ts')], k.io)).toBe(0)
     expect(checkLicenseKeySource(readFileSync(join(dir, 'license-public-key.ts'), 'utf8'), {})).toMatchObject({ ok: true })
+    expect(checkLicenseKeySource(source.replace(/\n/g, '\r\n'), {})).toMatchObject({ ok: false, message: expect.stringContaining('EJEMPLO') })
     expect(checkLicenseKeySource('sin llave', {})).toMatchObject({ ok: false })
     expect(checkLicenseKeySource('-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----', {})).toMatchObject({ ok: false })
     // Como script independiente: código de salida 1 con la llave de ejemplo.
