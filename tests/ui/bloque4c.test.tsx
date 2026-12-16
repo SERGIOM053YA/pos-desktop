@@ -275,7 +275,39 @@ describe('BackupsPage: respaldo en la nube (WebDAV)', () => {
     fireEvent.click(within(panel).getByRole('button', { name: /Subir respaldo ahora/ }))
     expect(await within(panel).findByText('El espacio en la nube está lleno (507)')).toBeTruthy()
     fireEvent.click(within(panel).getByRole('button', { name: /Quitar/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Quitar configuración' }))
     expect(await within(panel).findByText(/no ofrece almacén seguro/)).toBeTruthy()
+  })
+
+  it('UX-4C-001: «Quitar» pide confirmación; cancelar conserva la configuración y confirmar llama a cloud.clear', async () => {
+    let cloud: CloudBackupStatus = { ...CLOUD_EMPTY, configured: true, url: 'https://n.mx/dav/', username: 'u', hasPassword: true, hasPassphrase: true }
+    const { calls } = installFakeApi({
+      'backups.status': () => ({ directory: 'D:\\R', retention: 30, lastBackup: null }),
+      'backups.list': () => [],
+      'cloud.status': () => cloud,
+      'cloud.clear': () => {
+        cloud = { ...CLOUD_EMPTY }
+        return cloud
+      }
+    })
+    renderWith(<BackupsPage navigate={() => {}} />)
+    const panel = await screen.findByTestId('cloud-panel')
+    const cleared = () => calls.filter((c) => c.path === 'cloud.clear').length
+
+    fireEvent.click(within(panel).getByRole('button', { name: /Quitar/ }))
+    const dialog = await screen.findByRole('dialog', { name: '¿Quitar la configuración de la nube?' })
+    expect(within(dialog).getByText(/no se eliminan/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(cleared()).toBe(0)
+    expect(within(panel).getByRole('button', { name: /Quitar/ })).toBeTruthy()
+    expect((within(panel).getByLabelText('Usuario WebDAV') as HTMLInputElement).value).toBe('u')
+
+    fireEvent.click(within(panel).getByRole('button', { name: /Quitar/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Quitar configuración' }))
+    expect(await within(panel).findByText('Configuración de la nube eliminada de este equipo')).toBeTruthy()
+    expect(cleared()).toBe(1)
+    expect(within(panel).queryByRole('button', { name: /^Quitar$/ })).toBeNull()
   })
 
   it('cloudBadge cubre los cuatro estados', () => {

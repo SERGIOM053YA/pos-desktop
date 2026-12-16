@@ -20,10 +20,10 @@
     "dist": "node scripts/check-license-key.mjs && electron-vite build && electron-builder --win --x64"
   },
   "dependencies": {
-    "@node-rs/argon2": "^2.2.2",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
+    "hash-wasm": "^4.13.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

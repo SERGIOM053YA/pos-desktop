@@ -30,7 +30,7 @@ import { LICENSE_PUBLIC_KEY_PEM } from './services/license-public-key'
 import { resolveMachineId } from './services/machine-id'
 import { createMediaHandler, MEDIA_SCHEME_PRIVILEGES } from './services/media-protocol'
 import { isRequestAllowed } from './services/network-policy'
-import { createArgon2Hasher } from './services/password'
+import { createScryptHasher } from './services/password'
 import { ProductImageStore } from './services/product-image.service'
 import { SessionManager } from './session'
 
@@ -96,7 +96,7 @@ function start(): void {
       const services = createServices(
         handle,
         systemClock,
-        createArgon2Hasher(),
+        createScryptHasher(),
         { dbFile, defaultDirectory: join(app.getPath('documents'), 'POS Desktop', 'Respaldos') },
         { productImagesDir },
         {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { ZodError } from 'zod'
+import { argon2id } from 'hash-wasm'
 import { AppError } from '../../electron/services/errors'
 import { auditActions, createTestApp, createTestDb, DEFAULT_PASSWORD, SUPERADMIN, type TestApp } from '../helpers/test-app'
 
@@ -14,14 +15,14 @@ async function expectCode(promise: Promise<unknown> | (() => unknown), code: str
 }
 
 describe('asistente inicial (RF-001, CA-002)', () => {
-  it('crea el primer Superadmin con hash Argon2id y un código de recuperación de un solo uso', async () => {
+  it('crea el primer Superadmin con hash scrypt y un código de recuperación de un solo uso', async () => {
     const { handle, services } = createTestDb()
     expect(services.auth.isSetupRequired()).toBe(true)
     const result = await services.auth.createInitialSuperadmin(SUPERADMIN)
     expect(result.recoveryCode).toMatch(/^[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}$/)
     const row = handle.sqlite.prepare('SELECT * FROM users').get() as Record<string, unknown>
-    expect(row.password_hash).toMatch(/^\$argon2id\$/)
-    expect(row.recovery_code_hash).toMatch(/^\$argon2id\$/)
+    expect(row.password_hash).toMatch(/^scrypt\$v1\$1024\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/)
+    expect(row.recovery_code_hash).toMatch(/^scrypt\$v1\$1024\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/)
     expect(JSON.stringify(row)).not.toContain(SUPERADMIN.password)
     expect(JSON.stringify(row)).not.toContain(result.recoveryCode)
     expect(services.auth.isSetupRequired()).toBe(false)
@@ -71,6 +72,30 @@ describe('inicio de sesión', () => {
     expect(session.idleTimeoutMinutes).toBe(30)
     expect(app.services.ctx.repos.users.findById(session.userId)!.lastLoginAt).toBe('2026-12-09T18:00:00.000Z')
     expect(auditActions(app)).toContain('auth.login')
+  })
+
+  it('CONF-004: un hash Argon2id heredado sigue entrando y se migra a scrypt en el login', async () => {
+    app = await createTestApp()
+    const legacy = await argon2id({
+      password: SUPERADMIN.password,
+      salt: new Uint8Array(16).fill(3),
+      parallelism: 1,
+      iterations: 2,
+      memorySize: 1024,
+      hashLength: 32,
+      outputType: 'encoded'
+    })
+    app.handle.sqlite.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(legacy, app.superadminId)
+    // Contraseña incorrecta: no toca el hash heredado.
+    await expectCode(app.services.auth.login({ username: 'dueno', password: 'Incorrecta1' }), 'INVALID_CREDENTIALS')
+    expect(app.services.ctx.repos.users.findById(app.superadminId)!.passwordHash).toBe(legacy)
+    await app.services.auth.login({ username: 'dueno', password: SUPERADMIN.password })
+    const migrated = app.services.ctx.repos.users.findById(app.superadminId)!.passwordHash
+    expect(migrated).toMatch(/^scrypt\$v1\$1024\$8\$1\$/)
+    expect(app.services.ctx.hasher.needsRehash(migrated)).toBe(false)
+    // Un segundo login ya no regenera el hash.
+    await app.services.auth.login({ username: 'dueno', password: SUPERADMIN.password })
+    expect(app.services.ctx.repos.users.findById(app.superadminId)!.passwordHash).toBe(migrated)
   })
 
   it('usuario inexistente y contraseña incorrecta dan el mismo error', async () => {

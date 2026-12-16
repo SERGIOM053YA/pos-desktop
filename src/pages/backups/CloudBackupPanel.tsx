@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { CloudDownload, CloudUpload, PlugZap, Trash2 } from 'lucide-react'
 import { CLOUD_PASSPHRASE_MIN } from '@shared/schemas'
 import type { CloudBackupStatus, CloudRemoteFile } from '@shared/types'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Button } from '@/components/ui/button'
 import { Alert, Badge, Card, CardHeader, Field, Input } from '@/components/ui/primitives'
 import { api, call, errorMessage } from '@/lib/api'
@@ -50,6 +51,7 @@ export function CloudBackupPanel({
   const [message, setMessage] = useState<{ tone: 'success' | 'danger' | 'info'; text: string } | null>(null)
   const [fields, setFields] = useState<Record<string, string>>({})
   const [remote, setRemote] = useState<CloudRemoteFile[] | null>(null)
+  const [confirmClear, setConfirmClear] = useState(false)
 
   useEffect(() => {
     if (status.data) setDraft(draftFrom(status.data))
@@ -166,9 +168,7 @@ export function CloudBackupPanel({
                 <Button
                   variant="ghost"
                   disabled={disabled}
-                  onClick={() =>
-                    void act('clear', () => call(api().cloud.clear()), () => 'Configuración de la nube eliminada de este equipo').then((n) => n && status.setData(n))
-                  }
+                  onClick={() => setConfirmClear(true)}
                 >
                   <Trash2 /> Quitar
                 </Button>
@@ -231,6 +231,18 @@ export function CloudBackupPanel({
           </ul>
         )}
       </div>
+      {/* UX-4C-001: quitar la configuración borra la contraseña de cifrado guardada; se confirma antes. */}
+      <ConfirmDialog
+        open={confirmClear}
+        title="¿Quitar la configuración de la nube?"
+        description="Se borrarán de este equipo la dirección, el usuario y las contraseñas guardadas. Los respaldos que ya están en la nube no se eliminan, pero para descargarlos tendrás que volver a capturar la frase de cifrado."
+        confirmLabel="Quitar configuración"
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => {
+          setConfirmClear(false)
+          void act('clear', () => call(api().cloud.clear()), () => 'Configuración de la nube eliminada de este equipo').then((n) => n && status.setData(n))
+        }}
+      />
     </Card>
   )
 }
